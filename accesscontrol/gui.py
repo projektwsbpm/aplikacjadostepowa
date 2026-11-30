@@ -1,4 +1,4 @@
-"""Three-tab desktop application. Slow work runs outside the Qt GUI thread."""
+"""Four-tab desktop application. Slow work runs outside the Qt GUI thread."""
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -12,6 +12,25 @@ from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_co
 from .database import Database
 from .cameras import detect_devices
 from .service import AccessService
+from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
+
+
+class NoWheelMixin:
+    """Let the enclosing scroll area handle wheel input, even while focused."""
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class ComboBox(NoWheelMixin, W.QComboBox):
+    pass
+
+
+class SpinBox(NoWheelMixin, W.QSpinBox):
+    pass
+
+
+class DoubleSpinBox(NoWheelMixin, W.QDoubleSpinBox):
+    pass
 
 
 class Bus(C.QObject):
@@ -32,6 +51,8 @@ def form_dialog(parent,title,fields):
     for _,label,widget in fields:
         layout.addRow(label,widget)
     buttons=W.QDialogButtonBox(W.QDialogButtonBox.Save|W.QDialogButtonBox.Cancel)
+    buttons.button(W.QDialogButtonBox.Save).setText('Zapisz')
+    buttons.button(W.QDialogButtonBox.Cancel).setText('Anuluj')
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addRow(buttons)
@@ -49,7 +70,7 @@ def form_dialog(parent,title,fields):
 
 
 def choices(items,current=None):
-    widget=W.QComboBox()
+    widget=ComboBox()
     for label,value in items:
         widget.addItem(label,value)
     if current is not None:
@@ -92,15 +113,18 @@ class MainWindow(W.QMainWindow):
         central=W.QWidget()
         root=W.QVBoxLayout(central)
         top=W.QHBoxLayout()
-        top.addWidget(W.QLabel('Demonstration operator:'))
-        self.accounts=W.QComboBox()
+        top.addWidget(W.QLabel('Operator (wybór demonstracyjny):'))
+        self.accounts=ComboBox()
         self.accounts.setMinimumWidth(300)
         self.accounts.currentIndexChanged.connect(self.switch_operator)
         top.addWidget(self.accounts)
-        self.connection_label=W.QLabel('Database not connected')
+        self.connection_label=W.QLabel('Brak połączenia z bazą')
         top.addWidget(self.connection_label)
+        self.mode_label=W.QLabel('')
+        self.mode_label.setStyleSheet('color:#facc15;font-weight:bold;')
+        top.addWidget(self.mode_label)
         top.addStretch()
-        self.refresh_button=button('Refresh',self.refresh)
+        self.refresh_button=button('Odśwież',self.refresh)
         top.addWidget(self.refresh_button)
         root.addLayout(top)
         self.tabs=W.QTabWidget()
@@ -123,7 +147,7 @@ class MainWindow(W.QMainWindow):
         self.reset_timer=C.QTimer(self)
         self.reset_timer.setSingleShot(True)
         self.reset_timer.timeout.connect(self.reset_controller)
-        self.log(f'Face Access Control {__version__} started. Notification delivery is simulated.','technical')
+        self.log(f'Uruchomiono Face Access Control {__version__}. Powiadomienia są symulowane.','technical')
         self.apply_permissions()
         self.tabs.setCurrentIndex(2)
 
@@ -151,19 +175,19 @@ class MainWindow(W.QMainWindow):
         if exclusive:
             self.busy=False
         if error:
-            message=str(error)
+            message=error_text(error)
             if self.password.text():
                 message=message.replace(self.password.text(),'[redacted]')
             self.log(message,'error')
             if exclusive:
                 self.display('Błąd — dostęp zablokowany','#ef4444')
-                W.QMessageBox.warning(self,'Operation failed',message)
+                W.QMessageBox.warning(self,'Operacja nie powiodła się',message)
         elif callback:
             try:
                 callback(result)
             except Exception as exc:
-                self.log(str(exc),'error')
-                W.QMessageBox.warning(self,'Operation failed',str(exc))
+                self.log(error_text(exc),'error')
+                W.QMessageBox.warning(self,'Operacja nie powiodła się',error_text(exc))
         self.apply_permissions()
 
     def log(self,message,kind='info'):
@@ -210,17 +234,17 @@ class MainWindow(W.QMainWindow):
         self.cancel_button=button('Anuluj',self.cancel_attempt)
         layout.addWidget(self.cancel_button)
         layout.addStretch()
-        layout.addWidget(W.QLabel('Simulated wall controller • only entry attempts are recorded'))
-        self.tabs.addTab(panel,'1 · Controller')
+        layout.addWidget(W.QLabel('Symulowany kontroler ścienny • rejestrowane są tylko próby wejścia'))
+        self.tabs.addTab(panel,'1 · Kontroler')
 
     def build_management(self):
         self.management=W.QWidget()
         layout=W.QVBoxLayout(self.management)
         self.actions={}
         bar=W.QHBoxLayout()
-        for title,permission,callback in [('Add person','users.create',self.add_person),('Edit','users.edit',self.edit_person),
-                ('Delete','users.delete',self.delete_person),('Enroll face','users.edit',self.enroll),
-                ('Change PIN','pins.change',self.change_pin),('Test PIN','pins.test',self.test_pin)]:
+        for title,permission,callback in [('Dodaj osobę','users.create',self.add_person),('Edytuj','users.edit',self.edit_person),
+                ('Usuń','users.delete',self.delete_person),('Zarejestruj twarz','users.edit',self.enroll),
+                ('Zmień PIN','pins.change',self.change_pin),('Sprawdź PIN','pins.test',self.test_pin)]:
             control=button(title,callback)
             bar.addWidget(control)
             self.actions[control]=permission
@@ -228,26 +252,26 @@ class MainWindow(W.QMainWindow):
         self.people_table=self.table()
         layout.addWidget(self.people_table,2)
         bar=W.QHBoxLayout()
-        for title,permission,callback in [('New role','roles.manage',self.add_role),('Edit role','roles.manage',self.edit_role),
-                ('Permission conflicts','roles.manage',self.edit_conflicts),('Add operator','operators.manage',self.add_operator),
-                ('Edit operator','operators.manage',self.edit_operator)]:
+        for title,permission,callback in [('Nowa rola','roles.manage',self.add_role),('Edytuj rolę','roles.manage',self.edit_role),
+                ('Konflikty uprawnień','roles.manage',self.edit_conflicts),('Dodaj operatora','operators.manage',self.add_operator),
+                ('Edytuj operatora','operators.manage',self.edit_operator)]:
             control=button(title,callback)
             bar.addWidget(control)
             self.actions[control]=permission
         layout.addLayout(bar)
-        layout.addWidget(W.QLabel('Entry history — all outcomes, newest 500 records (no exits)'))
+        layout.addWidget(W.QLabel('Historia prób wejścia — wszystkie wyniki, ostatnie 500 wpisów (bez wyjść)'))
         self.history_table=self.table()
         layout.addWidget(self.history_table,2)
-        self.tabs.addTab(self.management,'2 · Management')
+        self.tabs.addTab(self.management,'2 · Zarządzanie')
 
     def build_diagnostics(self):
-        self.diagnostics=W.QWidget()
-        layout=W.QVBoxLayout(self.diagnostics)
+        self.configuration=W.QWidget()
+        layout=W.QVBoxLayout(self.configuration)
         scroll=W.QScrollArea()
         scroll.setWidgetResizable(True)
         contents=W.QWidget()
         body=W.QVBoxLayout(contents)
-        self.config_group=W.QGroupBox('SQL Server connection')
+        self.config_group=W.QGroupBox('Połączenie z SQL Server')
         form=W.QFormLayout(self.config_group)
         self.server=W.QLineEdit(self.config.get('server',r'.\SQLEXPRESS'))
         self.database=W.QLineEdit(self.config.get('database','FaceAccessControl'))
@@ -257,28 +281,36 @@ class MainWindow(W.QMainWindow):
             self.password.setText(load_password(self.config))
         except Exception:
             pass
-        self.integrated=W.QCheckBox('Windows integrated authentication')
+        self.integrated=W.QCheckBox('Uwierzytelnianie Windows')
         self.integrated.setChecked(self.config.get('integrated',True))
-        self.trust=W.QCheckBox('Trust server certificate (local classroom setup)')
+        self.trust=W.QCheckBox('Ufaj certyfikatowi serwera (lokalne środowisko szkolne)')
         self.trust.setChecked(self.config.get('trust_certificate',False))
-        self.remember=W.QCheckBox('Remember SQL password in Windows Credential Manager')
-        self.create_db=W.QCheckBox('Create database if missing (requires server permission)')
-        for label,widget in [('Server / instance',self.server),('Database',self.database),('',self.integrated),('SQL login',self.username),('SQL password',self.password),('',self.trust),('',self.remember),('',self.create_db)]:
+        self.remember=W.QCheckBox('Zapamiętaj hasło SQL w Menedżerze poświadczeń Windows')
+        self.create_db=W.QCheckBox('Utwórz bazę, jeśli nie istnieje (wymaga uprawnień na serwerze)')
+        for label,widget in [('Serwer / instancja',self.server),('Baza danych',self.database),('',self.integrated),('Login SQL',self.username),('Hasło SQL',self.password),('',self.trust),('',self.remember),('',self.create_db)]:
             form.addRow(label,widget)
         bar=W.QHBoxLayout()
-        bar.addWidget(button('Connect / test',self.connect_db))
-        bar.addWidget(button('Initialize database',self.initialize_db))
+        bar.addWidget(button('Połącz / sprawdź',self.connect_db))
+        bar.addWidget(button('Inicjalizuj bazę',self.initialize_db))
         form.addRow(bar)
         body.addWidget(self.config_group)
-        self.camera_group=W.QGroupBox('Two cameras and local recognition models')
+        self.camera_group=W.QGroupBox('Kamery i lokalne modele rozpoznawania')
         form=W.QFormLayout(self.camera_group)
-        self.camera_a=W.QComboBox()
-        self.camera_b=W.QComboBox()
-        form.addRow('Camera A',self.camera_a)
-        form.addRow('Camera B',self.camera_b)
+        self.camera_a=ComboBox()
+        self.camera_b=ComboBox()
+        form.addRow('Kamera A',self.camera_a)
+        form.addRow('Kamera B',self.camera_b)
+        self.single_camera=W.QCheckBox('Tryb awaryjny do testów — jedna kamera (A)')
+        self.single_camera.setChecked(bool(self.config.get('single_camera_test',False)))
+        self.single_camera.toggled.connect(lambda enabled:self.camera_b.setEnabled(not enabled))
+        self.camera_b.setEnabled(not self.single_camera.isChecked())
+        form.addRow(self.single_camera)
+        note=W.QLabel('Zmiana trybu działa po kliknięciu „Uruchom wybrane kamery”. W trybie jednej kamery jej awaria nie włącza samego PIN-u.')
+        note.setWordWrap(True)
+        form.addRow(note)
         bar=W.QHBoxLayout()
-        bar.addWidget(button('Detect cameras',self.detect))
-        self.start_camera_button=button('Start selected cameras',self.start_cameras)
+        bar.addWidget(button('Wykryj kamery',self.detect))
+        self.start_camera_button=button('Uruchom wybrane kamery',self.start_cameras)
         bar.addWidget(self.start_camera_button)
         form.addRow(bar)
         default_models=Path(sys.executable).parent/'models' if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent/'models'
@@ -287,38 +319,41 @@ class MainWindow(W.QMainWindow):
         for label,field in [('YuNet ONNX',self.detector),('SFace ONNX',self.recognizer)]:
             row=W.QHBoxLayout()
             row.addWidget(field)
-            row.addWidget(button('Browse',lambda checked=False,f=field:self.browse_model(f)))
+            row.addWidget(button('Przeglądaj',lambda checked=False,f=field:self.browse_model(f)))
             form.addRow(label,row)
-        form.addRow(button('Load / validate models',self.load_models))
-        self.camera_state=W.QLabel('Cameras not started')
+        form.addRow(button('Wczytaj / sprawdź modele',self.load_models))
+        self.camera_state=W.QLabel('Kamery nie są uruchomione')
         form.addRow(self.camera_state)
         body.addWidget(self.camera_group)
-        self.settings_group=W.QGroupBox('Decision thresholds and timing')
+        self.settings_group=W.QGroupBox('Progi decyzji i czasy')
         form=W.QFormLayout(self.settings_group)
         self.setting_fields={}
         for key,value in DEFAULT_SETTINGS.items():
-            field=W.QSpinBox() if isinstance(value,int) else W.QDoubleSpinBox()
+            field=SpinBox() if isinstance(value,int) else DoubleSpinBox()
             field.setRange(0,10000 if isinstance(value,int) else 300)
             field.setValue(value)
             self.setting_fields[key]=field
-            form.addRow(key.replace('_',' ').capitalize(),field)
-        form.addRow(W.QLabel('Match index = clipped cosine × 100; provisional scale, not probability.'))
-        form.addRow(button('Save settings',self.save_settings))
-        form.addRow(button('Apply history retention',self.apply_retention))
+            form.addRow(SETTING_LABELS[key],field)
+        form.addRow(W.QLabel('Wskaźnik dopasowania: cosinus × 100 (ograniczony); skala robocza, nie prawdopodobieństwo.'))
+        form.addRow(button('Zapisz ustawienia',self.save_settings))
+        form.addRow(button('Usuń historię starszą niż okres retencji',self.apply_retention))
         body.addWidget(self.settings_group)
         scroll.setWidget(contents)
-        layout.addWidget(scroll,3)
+        layout.addWidget(scroll)
+        self.tabs.addTab(self.configuration,'3 · Konfiguracja')
+        self.diagnostics=W.QWidget()
+        layout=W.QVBoxLayout(self.diagnostics)
         header=W.QHBoxLayout()
-        header.addWidget(W.QLabel('Diagnostic log — notifications are recorded as SIMULATED'))
+        header.addWidget(W.QLabel('Dziennik diagnostyczny — powiadomienia są SYMULOWANE'))
         header.addStretch()
-        header.addWidget(button('Scroll to bottom',lambda:self.terminal.verticalScrollBar().setValue(self.terminal.verticalScrollBar().maximum())))
+        header.addWidget(button('Przewiń na dół',lambda:self.terminal.verticalScrollBar().setValue(self.terminal.verticalScrollBar().maximum())))
         layout.addLayout(header)
         self.terminal=W.QTextEdit()
         self.terminal.setReadOnly(True)
         self.terminal.document().setMaximumBlockCount(3000)
         self.terminal.setMinimumHeight(150)
         layout.addWidget(self.terminal,2)
-        self.tabs.addTab(self.diagnostics,'3 · Diagnostics / configuration')
+        self.tabs.addTab(self.diagnostics,'4 · Diagnostyka')
 
     @staticmethod
     def table():
@@ -334,11 +369,11 @@ class MainWindow(W.QMainWindow):
         widget.clear()
         columns=list(records[0]) if records else []
         widget.setColumnCount(len(columns))
-        widget.setHorizontalHeaderLabels([x.replace('_',' ').title() for x in columns])
+        widget.setHorizontalHeaderLabels([label(x) for x in columns])
         widget.setRowCount(len(records))
         for row,record in enumerate(records):
             for col,key in enumerate(columns):
-                widget.setItem(row,col,W.QTableWidgetItem('' if record[key] is None else str(record[key])))
+                widget.setItem(row,col,W.QTableWidgetItem('' if record[key] is None else (label(record[key]) if key in ('status','method','decision','reason_code') else str(record[key]))))
         widget.resizeColumnsToContents()
 
     def apply_permissions(self):
@@ -351,7 +386,10 @@ class MainWindow(W.QMainWindow):
         self.cancel_button.setEnabled(bool(self.service and (pending or self.service.active_attempt)))
         self.management.setEnabled(not self.busy)
         self.tabs.setTabEnabled(1,bool(self.permissions-{'diagnostics.view','settings.manage'}))
-        self.tabs.setTabEnabled(2,bootstrap or bool(self.permissions & {'diagnostics.view','settings.manage'}))
+        self.tabs.setTabEnabled(2,bootstrap or 'settings.manage' in self.permissions)
+        self.tabs.setTabEnabled(3,bootstrap or 'diagnostics.view' in self.permissions)
+        if not self.tabs.isTabEnabled(self.tabs.currentIndex()):
+            self.tabs.setCurrentIndex(0)
         for control,permission in self.actions.items():
             control.setEnabled(permission in self.permissions and not self.busy)
         self.people_table.setVisible('users.view' in self.permissions)
@@ -386,14 +424,15 @@ class MainWindow(W.QMainWindow):
             self.db=database
             self.config=cfg
             self.service=AccessService(db,cfg)
+            self.mode_label.clear()
             save_config(cfg)
             if self.remember.isChecked() and not cfg['integrated']:
                 try:
                     store_password(cfg,self.password.text())
                 except Exception as exc:
-                    self.log('Password could not be saved: '+str(exc),'error')
-            self.connection_label.setText(f"Connected: {cfg['database']}")
-            self.log('Database connected; schema initialized.' if initialize else 'Database connected.','success')
+                    self.log('Nie udało się zapisać hasła: '+str(exc),'error')
+            self.connection_label.setText(f"Połączono: {cfg['database']}")
+            self.log('Połączono z bazą; schemat zainicjalizowany.' if initialize else 'Połączono z bazą.','success')
             self.refresh()
         self.run(work,done)
 
@@ -424,7 +463,7 @@ class MainWindow(W.QMainWindow):
             self.accounts.blockSignals(True)
             self.accounts.clear()
             for op in self.operator_list:
-                self.accounts.addItem(f"{op['display_name']} — {op['role_name']}",op['id'])
+                self.accounts.addItem(f"{op['display_name']} — {label(op['role_name'])}",op['id'])
             self.accounts.setCurrentIndex(self.accounts.findData(data['op']))
             self.accounts.blockSignals(False)
             for key,field in self.setting_fields.items():
@@ -436,8 +475,8 @@ class MainWindow(W.QMainWindow):
                 if identity in self.seen_events:
                     continue
                 self.seen_events.add(identity)
-                notified=f"; notified {event['recipient_type']} ({event['notification_status']})" if event.get('recipient_type') else ''
-                text=f"{event['created_at']} · {event['event_type']} · user={event.get('subject_user_id')} · {event['details_json'] or ''}{notified}"
+                notified=f"; powiadomiono: {label(event['recipient_type'])} ({label(event['notification_status'])})" if event.get('recipient_type') else ''
+                text=f"{event['created_at']} · {label(event['event_type'])} · osoba={event.get('subject_user_id')} · {details_text(event['details_json'])}{notified}"
                 kind='success' if event['event_type']=='access_granted' else ('error' if event['severity'] in ('warning','error') or event['event_type']=='access_denied' else 'technical')
                 self.log(text,kind)
         self.run(work,done)
@@ -452,7 +491,7 @@ class MainWindow(W.QMainWindow):
     def selected_person(self):
         row=self.people_table.currentRow()
         if row<0 or row>=len(self.people):
-            W.QMessageBox.information(self,'Person','Select a person first.')
+            W.QMessageBox.information(self,'Osoba','Najpierw zaznacz osobę.')
             return None
         return self.people[row]
 
@@ -469,34 +508,34 @@ class MainWindow(W.QMainWindow):
             self.person_dialog(person)
 
     def person_dialog(self,person=None):
-        fields=[('first','First name',W.QLineEdit(person['first_name'] if person else '')),
-                ('last','Last name',W.QLineEdit(person['last_name'] if person else '')),
-                ('status','Status',choices([('Active','active'),('Blocked','blocked')],person['status'] if person else 'active'))]
+        fields=[('first','Imię',W.QLineEdit(person['first_name'] if person else '')),
+                ('last','Nazwisko',W.QLineEdit(person['last_name'] if person else '')),
+                ('status','Status',choices([('Aktywna','active'),('Zablokowana','blocked')],person['status'] if person else 'active'))]
         if not person:
-            fields.append(('pin','Unique PIN (4–8 digits)',secret()))
-        values=form_dialog(self,'Edit person' if person else 'Add person',fields)
+            fields.append(('pin','Unikalny PIN (4–8 cyfr)',secret()))
+        values=form_dialog(self,'Edytuj osobę' if person else 'Dodaj osobę',fields)
         if values:
             db,op=self.db,self.operator
-            self.run(lambda:db.save_person(op,values['first'],values['last'],values['status'],person['id'] if person else None,values.get('pin')),lambda _:self.mutated('Person saved.'))
+            self.run(lambda:db.save_person(op,values['first'],values['last'],values['status'],person['id'] if person else None,values.get('pin')),lambda _:self.mutated('Zapisano osobę.'))
 
     def delete_person(self):
         person=self.selected_person()
-        if person and W.QMessageBox.question(self,'Delete person','Delete credentials and face template, anonymize this person, and retain entry history?')==W.QMessageBox.Yes:
+        if person and W.QMessageBox.question(self,'Usuń osobę','Usunąć PIN i wzorzec twarzy oraz zanonimizować osobę, zachowując historię wejść?')==W.QMessageBox.Yes:
             db,op=self.db,self.operator
-            self.run(lambda:db.delete_person(op,person['id']),lambda _:self.mutated('Person deleted; history retained.'))
+            self.run(lambda:db.delete_person(op,person['id']),lambda _:self.mutated('Usunięto osobę; historia została zachowana.'))
 
     def pin_dialog(self,test=False):
         person=self.selected_person()
         if not person:
             return
-        values=form_dialog(self,'Test PIN' if test else 'Change PIN',[('pin','PIN',secret())])
+        values=form_dialog(self,'Sprawdź PIN' if test else 'Zmień PIN',[('pin','PIN',secret())])
         if values:
             db,op=self.db,self.operator
             work=lambda:db.test_pin(op,person['id'],values['pin']) if test else db.change_pin(op,person['id'],values['pin'])
             def done(result):
                 if test:
-                    W.QMessageBox.information(self,'PIN test','PIN matches.' if result else 'PIN does not match.')
-                self.mutated('PIN tested.' if test else 'PIN changed.')
+                    W.QMessageBox.information(self,'Sprawdzenie PIN-u','PIN jest poprawny.' if result else 'PIN jest niepoprawny.')
+                self.mutated('Sprawdzono PIN.' if test else 'Zmieniono PIN.')
             self.run(work,done)
 
     def change_pin(self):
@@ -511,13 +550,13 @@ class MainWindow(W.QMainWindow):
             return
         cameras=self.service.cameras
         if not cameras:
-            W.QMessageBox.information(self,'Enrollment','Start the cameras in Diagnostics first.')
+            W.QMessageBox.information(self,'Rejestracja twarzy','Najpierw uruchom kamery w zakładce Konfiguracja.')
             return
-        values=form_dialog(self,'Face enrollment — look at the selected camera',[
-            ('camera','Capture camera',choices([(c.device['name'],c.device['id']) for c in cameras]))])
+        values=form_dialog(self,'Rejestracja twarzy — spójrz w wybraną kamerę',[
+            ('camera','Kamera rejestrująca',choices([(c.device['name'],c.device['id']) for c in cameras]))])
         if values:
             service,op=self.service,self.operator
-            self.run(lambda:service.enroll(op,person['id'],values['camera']),lambda _:self.mutated('Face enrolled.'))
+            self.run(lambda:service.enroll(op,person['id'],values['camera']),lambda _:self.mutated('Zarejestrowano twarz.'))
 
     def add_role(self):
         self.role_dialog()
@@ -525,54 +564,54 @@ class MainWindow(W.QMainWindow):
     def edit_role(self):
         custom=[r for r in self.role_list if not r['is_builtin']]
         if not custom:
-            W.QMessageBox.information(self,'Roles','Create a custom role first. Built-in roles are read-only.')
+            W.QMessageBox.information(self,'Role','Najpierw utwórz rolę niestandardową. Role wbudowane są tylko do odczytu.')
             return
-        values=form_dialog(self,'Choose role',[('role','Role',choices([(r['name'],r['id']) for r in custom]))])
+        values=form_dialog(self,'Wybierz rolę',[('role','Rola',choices([(label(r['name']) if r.get('is_builtin') else r['name'],r['id']) for r in custom]))])
         if values:
             role=next(r for r in custom if r['id']==values['role'])
             self.run(lambda:self.db.role_codes(role['id']),lambda codes:self.role_dialog(role,codes))
 
     def role_dialog(self,role=None,codes=()):
-        fields=[('name','Role name',W.QLineEdit(role['name'] if role else ''))]
+        fields=[('name','Nazwa roli',W.QLineEdit(role['name'] if role else ''))]
         for code,label in PERMISSIONS.items():
-            checkbox=W.QCheckBox(label)
+            checkbox=W.QCheckBox(PERMISSION_LABELS[code])
             checkbox.setChecked(code in codes)
-            fields.append((code,code,checkbox))
-        values=form_dialog(self,'Custom role',fields)
+            fields.append((code,'',checkbox))
+        values=form_dialog(self,'Rola niestandardowa',fields)
         if values:
             db,op=self.db,self.operator
             selected=[code for code in PERMISSIONS if values[code]]
-            self.run(lambda:db.save_role(op,values['name'],selected,role['id'] if role else None),lambda _:self.mutated('Role saved and available for operator assignment.'))
+            self.run(lambda:db.save_role(op,values['name'],selected,role['id'] if role else None),lambda _:self.mutated('Rola zapisana; można przypisać ją operatorowi.'))
 
     def edit_conflicts(self):
-        items=[(code,code) for code in PERMISSIONS]
-        values=form_dialog(self,'Conflicting permissions (custom roles)',[
-            ('left','Permission A',choices(items)),('right','Permission B',choices(items)),
-            ('remove','Remove this conflict',W.QCheckBox())])
+        items=[(PERMISSION_LABELS[code],code) for code in PERMISSIONS]
+        values=form_dialog(self,'Konflikty uprawnień (role niestandardowe)',[
+            ('left','Uprawnienie A',choices(items)),('right','Uprawnienie B',choices(items)),
+            ('remove','Usuń ten konflikt',W.QCheckBox())])
         if values:
             db,op=self.db,self.operator
-            self.run(lambda:db.save_conflict(op,**values),lambda _:self.mutated('Permission conflict updated.'))
+            self.run(lambda:db.save_conflict(op,**values),lambda _:self.mutated('Zaktualizowano konflikt uprawnień.'))
 
     def add_operator(self):
         self.operator_dialog()
 
     def edit_operator(self):
-        values=form_dialog(self,'Choose operator',[('op','Operator',choices([(o['display_name'],o['id']) for o in self.operator_list]))])
+        values=form_dialog(self,'Wybierz operatora',[('op','Operator',choices([(o['display_name'],o['id']) for o in self.operator_list]))])
         if values:
             self.operator_dialog(next(o for o in self.operator_list if o['id']==values['op']))
 
     def operator_dialog(self,operator=None):
         current=next((r['id'] for r in self.role_list if operator and r['name']==operator['role_name']),None)
-        values=form_dialog(self,'Operator account',[
+        values=form_dialog(self,'Konto operatora',[
             ('login','Login',W.QLineEdit(operator['login'] if operator else '')),
-            ('display','Display name',W.QLineEdit(operator['display_name'] if operator else '')),
-            ('role','Role',choices([(r['name'],r['id']) for r in self.role_list],current))])
+            ('display','Nazwa wyświetlana',W.QLineEdit(operator['display_name'] if operator else '')),
+            ('role','Rola',choices([(label(r['name']) if r.get('is_builtin') else r['name'],r['id']) for r in self.role_list],current))])
         if values:
             db,op=self.db,self.operator
-            self.run(lambda:db.save_operator(op,**values,target=operator['id'] if operator else None),lambda _:self.mutated('Operator saved.'))
+            self.run(lambda:db.save_operator(op,**values,target=operator['id'] if operator else None),lambda _:self.mutated('Zapisano operatora.'))
 
     def browse_model(self,field):
-        path,_=W.QFileDialog.getOpenFileName(self,'Select local model',field.text(),'ONNX model (*.onnx)')
+        path,_=W.QFileDialog.getOpenFileName(self,'Wybierz lokalny model',field.text(),'Model ONNX (*.onnx)')
         if path:
             field.setText(path)
 
@@ -590,44 +629,47 @@ class MainWindow(W.QMainWindow):
                 index=combo.findData(device['identifier'])
                 if index>=0:
                     combo.setCurrentIndex(index)
-            self.log(f'Detected {len(devices)} camera(s).','info')
+            self.log(f'Wykryte kamery: {len(devices)}.','info')
         self.run(detect_devices,done)
 
     def start_cameras(self):
-        ids=[self.camera_a.currentData(),self.camera_b.currentData()]
-        if None in ids or len(set(ids))!=2:
-            W.QMessageBox.warning(self,'Cameras','Select two different cameras.')
+        single=self.single_camera.isChecked()
+        ids=[self.camera_a.currentData()] if single else [self.camera_a.currentData(),self.camera_b.currentData()]
+        if None in ids or len(set(ids))!=len(ids):
+            W.QMessageBox.warning(self,'Kamery','Wybierz kamerę A.' if single else 'Wybierz dwie różne kamery.')
             return
         devices=[next(d for d in self.devices if d['identifier']==identifier) for identifier in ids]
         db,op=self.db,self.operator
         def done(registered):
             self.config.update(self.config_values())
             self.config['cameras']=registered
+            self.config['single_camera_test']=single
             save_config(self.config)
             self.service.config=self.config
             self.service.start_cameras(registered)
-            self.log('Both camera workers started.','info')
+            self.mode_label.setText('TRYB TESTOWY — JEDNA KAMERA' if single else '')
+            self.log('Tryb testowy: uruchomiono jedną kamerę.' if single else 'Uruchomiono obie kamery.','info')
         self.run(lambda:db.register_cameras(op,devices),done)
 
     def load_models(self):
         if not self.service:
-            W.QMessageBox.information(self,'Models','Connect to the initialized database first.')
+            W.QMessageBox.information(self,'Modele','Najpierw połącz się z zainicjalizowaną bazą.')
             return
         self.config.update(self.config_values())
         save_config(self.config)
         self.service.config=self.config
-        self.run(self.service.load_models,lambda identifier:self.log('Models loaded: '+identifier,'success'))
+        self.run(self.service.load_models,lambda identifier:self.log('Wczytano modele: '+identifier,'success'))
 
     def save_settings(self):
         settings={key:field.value() for key,field in self.setting_fields.items()}
         db,op=self.db,self.operator
-        self.run(lambda:db.save_settings(op,settings),lambda _:self.mutated('Settings saved as a new revision.'))
+        self.run(lambda:db.save_settings(op,settings),lambda _:self.mutated('Zapisano nową wersję ustawień.'))
 
     def apply_retention(self):
         years=self.settings['access_history_retention_years']
-        if W.QMessageBox.question(self,'History retention',f'Permanently remove completed attempts and events older than {years} years?')==W.QMessageBox.Yes:
+        if W.QMessageBox.question(self,'Retencja historii',f'Trwale usunąć zakończone próby i zdarzenia starsze niż {years} lat?')==W.QMessageBox.Yes:
             db,op=self.db,self.operator
-            self.run(lambda:db.apply_retention(op),lambda count:self.mutated(f'Retention applied; removed {count} completed attempts.'))
+            self.run(lambda:db.apply_retention(op),lambda count:self.mutated(f'Zastosowano retencję; usunięte zakończone próby: {count}.'))
 
     def display(self,message,color='#f8fafc'):
         self.screen.setText(message)
@@ -658,7 +700,7 @@ class MainWindow(W.QMainWindow):
             self.display('Spróbuj ponownie — jedna osoba przed kamerą','#facc15')
         else:
             self.display('Dostęp odrzucony','#f87171')
-        self.log(f'Entry attempt: {outcome}; reason={reason}','success' if outcome=='granted' else ('error' if outcome in ('denied','error') else 'info'))
+        self.log(f'Próba wejścia: {label(outcome)}; powód: {label(reason)}','success' if outcome=='granted' else ('error' if outcome in ('denied','error') else 'info'))
         if outcome!='pending':
             self.reset_timer.start(int(self.settings['message_display_seconds']*1000))
         self.refresh()
@@ -682,14 +724,14 @@ class MainWindow(W.QMainWindow):
         if not self.service:
             return
         snapshots=self.service.snapshots(self.settings)
-        self.camera_state.setText(' | '.join(f"{s['device']['name']}: {s['state']}" for s in snapshots) or 'Cameras not started')
+        self.camera_state.setText(' | '.join(f"{s['device']['name']}: {label(s['state'])}" for s in snapshots) or 'Kamery nie są uruchomione')
         if not self.camera_log_busy:
             changes=self.service.camera_changes(self.settings)
             if changes:
                 db=self.db
                 self.camera_log_busy=True
                 for _,kind,details,recipients in changes:
-                    self.log(f"{kind}: {details}; notifications (simulated): {', '.join(recipients) or 'none'}",'error' if recipients else 'technical')
+                    self.log(f"{label(kind)}: {details_text(details)}; powiadomienia (symulacja): {', '.join(label(r) for r in recipients) or 'brak'}",'error' if recipients else 'technical')
                 def record():
                     try:
                         for args in changes:
@@ -704,7 +746,7 @@ class MainWindow(W.QMainWindow):
         if self.busy:
             if self.service:
                 self.service.cancel.set()
-            W.QMessageBox.information(self,'Please wait','Finishing the active operation. Close the window again when it finishes.')
+            W.QMessageBox.information(self,'Proszę czekać','Trwa kończenie operacji. Zamknij okno ponownie po jej zakończeniu.')
             event.ignore()
             return
         if self.service and self.service.pending:
@@ -720,10 +762,14 @@ def main():
     app=W.QApplication(sys.argv)
     app.setApplicationName('Face Access Control')
     app.setStyle('Fusion')
+    translator=C.QTranslator(app)
+    translator.load('qtbase_pl',C.QLibraryInfo.path(C.QLibraryInfo.TranslationsPath))
+    app.installTranslator(translator)
+    C.QLocale.setDefault(C.QLocale('pl_PL'))
     APP_DIR.mkdir(parents=True,exist_ok=True)
     instance_lock=C.QLockFile(str(APP_DIR/'application.lock'))
     if not instance_lock.tryLock(100):
-        W.QMessageBox.information(None,'Face Access Control','The application is already running.')
+        W.QMessageBox.information(None,'Face Access Control','Aplikacja jest już uruchomiona.')
         return 1
     window=MainWindow()
     window.show()

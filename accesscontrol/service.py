@@ -41,8 +41,9 @@ class AccessService:
     def scan(self):
         self.cancel.clear()
         revision,settings=self.db.settings()
-        if len(self.cameras)!=2:
-            raise ValueError('Configure and start two cameras in Diagnostics.')
+        expected=1 if self.config.get('single_camera_test',False) else 2
+        if len(self.cameras)!=expected:
+            raise ValueError('Uruchom wybrane kamery w zakładce Konfiguracja.')
         method='pin' if self.pin_only(settings) else 'face'
         aid=self.db.start_attempt(method,revision)
         self.active_attempt=aid

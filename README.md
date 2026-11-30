@@ -1,4 +1,4 @@
-# Face Access Control — 1.0.0
+# Face Access Control — 1.0.1
 
 A Windows classroom application for two-camera biometric entry control, a unique PIN fallback, and a simulated wall controller. Python, PySide6, OpenCV YuNet/SFace and **Microsoft SQL Server**. There is no SQLite database and no Excel export used as storage.
 
@@ -26,18 +26,18 @@ Download links verified on 30 November 2026. The current SQL Server 2022 Express
 
 For the same-laptop setup, you do not need to open an inbound firewall port just to follow these instructions. For a SQL Server on another computer, its administrator must configure TCP/IP, the actual listening port and firewall access; use `SERVER,PORT` in the application. Do not assume every named instance listens on port 1433.
 
-SQL authentication is optional. It requires mixed authentication mode on the SQL Server and a separately configured SQL login. In the application clear **Windows integrated authentication** and enter that login and password. The demonstration operator selector is independent of this SQL connection identity.
+SQL authentication is optional. It requires mixed authentication mode on the SQL Server and a separately configured SQL login. In the application clear **Uwierzytelnianie Windows** and enter that login and password. The demonstration operator selector is independent of this SQL connection identity.
 
 ## First launch of the Windows package
 
 1. Open [GitHub Actions](https://github.com/projektwsbpm/aplikacjadostepowa/actions) and choose a **successful** run of **Validate and build Windows**. Download **FaceAccessControl-Windows** from **Artifacts** (GitHub sign-in may be needed). Artifacts are retained for 14 days; if none is available, the repository owner can run the workflow again with **Run workflow**.
 2. Extract the downloaded artifact ZIP. Then extract the application ZIP inside it to a permanent folder, for example `C:\Apps\FaceAccessControl`. Do not start the application from inside the ZIP.
 3. Keep `FaceAccessControl.exe` and the `models` folder together. The folder must contain `face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx` and the model license notices. The packaged version already includes the models; no Python/model-download command is needed.
-4. Start `FaceAccessControl.exe` and open **3 · Diagnostics / configuration**.
-5. Set **Server / instance** to your actual instance (for example `.\SQLEXPRESS`) and **Database** to `FaceAccessControl`. A custom database name is allowed: start with a letter and use letters, digits or underscores (up to 128 characters).
-6. Select **Windows integrated authentication**. For a local SQL instance using a self-signed certificate, explicitly select **Trust server certificate (local classroom setup)**. Leave it clear when the server certificate is properly trusted. This option keeps encryption enabled but bypasses certificate verification for that connection.
-7. For a new database select **Create database if missing** and click **Initialize database**. The SQL identity must be allowed to create a database and its tables. The application creates the schema, default settings, roles and demonstration accounts; no manual execution of the SQL script is needed.
-8. Confirm **Connected: FaceAccessControl** appears at the top. On later launches use **Connect / test**. Repeated initialization preserves existing data; when returning to an already initialized database, connect first and select Administrator before initializing again.
+4. Start `FaceAccessControl.exe` and open **3 · Konfiguracja**.
+5. Set **Serwer / instancja** to your actual instance (for example `.\SQLEXPRESS`) and **Baza danych** to `FaceAccessControl`. A custom database name is allowed: start with a letter and use letters, digits or underscores (up to 128 characters).
+6. Select **Uwierzytelnianie Windows**. For a local SQL instance using a self-signed certificate, explicitly select **Ufaj certyfikatowi serwera (lokalne środowisko szkolne)**. Leave it clear when the server certificate is properly trusted. This option keeps encryption enabled but bypasses certificate verification for that connection.
+7. For a new database select **Create database if missing** and click **Inicjalizuj bazę**. The SQL identity must be allowed to create a database and its tables. The application creates the schema, default settings, roles and demonstration accounts; no manual execution of the SQL script is needed.
+8. Confirm **Connected: FaceAccessControl** appears at the top. On later launches use **Połącz / sprawdź**. Repeated initialization preserves existing data; when returning to an already initialized database, connect first and select Administrator before initializing again.
 9. Configure cameras, load models and enroll a person as described below.
 
 The Polish user manual with editable screenshot placeholders is available as [Instrukcja uzytkownika DOCX](docs/Face_Access_Control_Instrukcja_Uzytkownika.docx).
@@ -45,11 +45,11 @@ The Polish user manual with editable screenshot placeholders is available as [In
 ## Cameras and the first person
 
 1. Connect both cameras. In Windows **Settings → Privacy & security → Camera**, allow camera access and access for desktop applications. Close other applications that may hold the cameras, such as Teams, a browser camera preview or the Camera app.
-2. Select the **Administrator** demonstration operator. In the third tab click **Detect cameras**, choose two different entries for **Camera A** and **Camera B**, then **Start selected cameras**. Both should report `online`.
-3. Check the two local ONNX paths and click **Load / validate models**. If the application folder was moved, use **Browse** to point to the models in the new folder.
-4. In **2 · Management**, click **Add person**, enter first name, last name, Active status and a unique PIN of 4–8 digits. Simple codes such as `1234` and `0000` are rejected.
-5. Select that person and click **Enroll face**. Choose a working camera, look at it with exactly one face visible, then save. The application needs one enrollment for the current SFace model; both cameras can subsequently recognize that person.
-6. Open **1 · Controller** and press **Rozpocznij skanowanie**. The controller does not display live footage, a name or the match index. It shows the decision and enables the PIN keypad only for the permitted scenarios.
+2. Select the **Administrator** demonstration operator. In the third tab click **Wykryj kamery**, choose two different entries for **Kamera A** and **Kamera B**, then **Uruchom wybrane kamery**. Both should report `online`.
+3. Check the two local ONNX paths and click **Wczytaj / sprawdź modele**. If the application folder was moved, use **Przeglądaj** to point to the models in the new folder.
+4. In **2 · Zarządzanie**, click **Dodaj osobę**, enter first name, last name, Active status and a unique PIN of 4–8 digits. Simple codes such as `1234` and `0000` are rejected.
+5. Select that person and click **Zarejestruj twarz**. Choose a working camera, look at it with exactly one face visible, then save. The application needs one enrollment for the current SFace model; both cameras can subsequently recognize that person.
+6. Open **1 · Kontroler** and press **Rozpocznij skanowanie**. The controller does not display live footage, a name or the match index. It shows the decision and enables the PIN keypad only for the permitted scenarios.
 
 On each application restart connect to the database, detect/select/start the cameras and load the models. Saved people and face templates remain in SQL; the model engine also loads automatically when first needed. Both cameras must have worked in the current session before their joint failure enables PIN-only access.
 
@@ -83,13 +83,14 @@ Then follow the same database, camera and enrollment steps above.
 
 SQL passwords are kept in memory by default. The optional remember checkbox uses Windows Credential Manager. Preferences and rotating diagnostic logs are stored in `%LOCALAPPDATA%\FaceAccessControl`. PINs and face images are never written to those files. A template embedding, not a source image, is saved in SQL Server.
 
-## Three tabs
+## Four tabs
 
 | Tab | Functions |
 | --- | --- |
-| Controller | Wall-controller simulation, scan button, neutral result screen, conditional PIN keypad, cancel |
-| Management | People, status, face enrollment, PIN change/test, entry history, operators, built-in/custom roles and permission conflicts |
-| Diagnostics / configuration | SQL setup and initialization, two-camera discovery and selection, model paths, thresholds/timeouts, event log and simulated notification recipients |
+| Kontroler | Wall-controller simulation, scan button, neutral result screen, conditional PIN keypad, cancel |
+| Zarządzanie | People, status, face enrollment, PIN change/test, entry history, operators, built-in/custom roles and permission conflicts |
+| Konfiguracja | SQL setup and initialization, camera discovery and selection, model paths, thresholds/timeouts |
+| Diagnostyka | Dedicated scrollable event log, decisions, failures and simulated notification recipients |
 
 The account selector at the top changes the operator and available actions. Initial accounts: Administrator, Reception, Service, Viewer. Create a custom role, then assign it to a new or existing operator; the operator is immediately available in the selector. Each operator has one role. SQL write methods recheck the operator's permissions. Built-in roles are read-only; configurable permission conflicts apply to custom roles. The built-in Administrator is the intentional all-permissions role.
 
@@ -118,7 +119,7 @@ Every scan begins with a durable SQL entry attempt. Camera observations, the fin
 
 ## Database
 
-`sql/001_schema.sql` is the idempotent SQL Server schema; initialization also seeds roles, permissions, demonstration operators and settings. `docs/database.md` describes keys and relationships. A deleted person is anonymized and loses PIN/face templates; their entry records remain. History includes **all entry attempts and outcomes**, and no exits. The GUI displays the newest 500 records; older records remain in SQL. Default minimum retention is five years. The explicit **Apply history retention** command removes only completed attempts and old standalone events beyond the configured period; it does not run automatically.
+`sql/001_schema.sql` is the idempotent SQL Server schema; initialization also seeds roles, permissions, demonstration operators and settings. `docs/database.md` describes keys and relationships. A deleted person is anonymized and loses PIN/face templates; their entry records remain. History includes **all entry attempts and outcomes**, and no exits. The GUI displays the newest 500 records; older records remain in SQL. Default minimum retention is five years. The explicit **Usuń historię starszą niż okres retencji** command removes only completed attempts and old standalone events beyond the configured period; it does not run automatically.
 
 Threshold and timeout changes create a settings revision. Each entry attempt records the revision used for its decision. Camera indices, model paths and SQL endpoint are machine preferences; business settings, users and history are in SQL Server.
 
@@ -143,3 +144,19 @@ python -m pytest -q
 The small regression suite checks decision boundaries, camera conflicts, PIN rules, dual-camera fallback, SQL failure/timeout and GUI permission visibility. The real database scenario is skipped locally unless `FAC_TEST_SQL_SERVER`, `FAC_TEST_SQL_PASSWORD` and optionally `FAC_TEST_SQL_USER` are supplied. It creates and deletes its own uniquely named test database; never point it at a restricted production server.
 
 For the laptop trial: enroll one person, try both cameras independently, test a wrong/correct PIN, unplug one camera then both, and stop SQL Server. Check the recorded outcomes and simulated recipients. This trial is still needed: offscreen tests do not validate your USB hardware, camera permissions, lighting or actual recognition accuracy.
+
+## Interface changes in 1.0.1
+
+The application interface is Polish. Tabs: **1 · Kontroler**, **2 · Zarządzanie**,
+**3 · Konfiguracja**, **4 · Diagnostyka**. Configuration requires `settings.manage`;
+diagnostics requires `diagnostics.view`. Mouse-wheel input does not change numeric
+fields or closed selection controls, even when focused; use typing, arrow keys or
+buttons to edit values.
+
+For tests with one camera, select **Tryb awaryjny do testów — jedna kamera (A)** in
+**Konfiguracja**, choose Camera A, then click **Uruchom wybrane kamery**. The mode is
+saved locally and shown in a yellow banner while running. Camera B is ignored in
+this mode. Uncheck and restart the selected cameras to return to the normal two-camera
+mode. The same face thresholds and PIN checks apply. Failure of the only test camera
+does **not** activate PIN-only fallback; that scenario still requires two previously
+verified cameras to fail. Checkbox changes take effect only when cameras are restarted.

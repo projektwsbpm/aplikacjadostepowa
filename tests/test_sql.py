@@ -51,6 +51,8 @@ def test_sql_end_to_end():
         assert not db.people(admin)
         assert not db.templates('test-model')
         assert len(db.history(admin))==5
+        db.expire_stale_attempts()
+        assert db.apply_retention(admin)==0
         assert db.read('SELECT first_name FROM dbo.users WHERE id=?',person)[0]['first_name']=='Deleted'
     finally:
         # This test creates only the uniquely named disposable database above.

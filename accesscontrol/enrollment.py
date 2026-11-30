@@ -20,6 +20,8 @@ class EnrollmentDialog(W.QDialog):
         self.candidate=None
         self.inflight=False
         self.closed=False
+        self.analysis=None
+        self.last_preview_timestamp=None
         self.last_diagnostic=None
         self.last_diagnostic_at=0.0
         self.setWindowTitle('Dodaj osobę i twarz' if creating else 'Zarejestruj twarz')
@@ -71,6 +73,10 @@ class EnrollmentDialog(W.QDialog):
         self.timer=C.QTimer(self)
         self.timer.timeout.connect(self.request_sample)
         self.timer.start(250)
+        self.preview_timer=C.QTimer(self)
+        self.preview_timer.setTimerType(C.Qt.PreciseTimer)
+        self.preview_timer.timeout.connect(self.refresh_preview)
+        self.preview_timer.start(33)
         self.finished.connect(self.stop_preview)
         self.request_sample()
 
@@ -80,6 +86,8 @@ class EnrollmentDialog(W.QDialog):
         self.capture.setEnabled(False)
         self.save.setEnabled(False)
         self.saved.setText('Twarz nie została jeszcze dodana.')
+        self.analysis=None
+        self.last_preview_timestamp=None
         self.preview.clear()
 
     def request_sample(self):
@@ -103,13 +111,7 @@ class EnrollmentDialog(W.QDialog):
         self.inflight=False
         if self.closed or sample['camera_id']!=self.camera.currentData():
             return
-        frame=sample['frame']
-        if frame is not None:
-            rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
-            image=G.QImage(rgb.data,rgb.shape[1],rgb.shape[0],rgb.strides[0],G.QImage.Format_RGB888).copy()
-            self.preview.setPixmap(G.QPixmap.fromImage(image).scaled(self.preview.size(),C.Qt.KeepAspectRatio,C.Qt.SmoothTransformation))
-        else:
-            self.preview.setText('Brak aktualnego obrazu z wybranej kamery.')
+        self.analysis=sample
         self.status.setText(sample['reason'])
         self.candidate=sample if sample['count']==1 and sample['embedding'] is not None else None
         self.capture.setEnabled(self.candidate is not None)
@@ -120,6 +122,36 @@ class EnrollmentDialog(W.QDialog):
             self.parent().log('Rejestracja twarzy: '+sample['diagnostic'],'technical' if sample['count']==1 else 'info')
             self.last_diagnostic=signature
             self.last_diagnostic_at=now
+
+    def refresh_preview(self):
+        """Render cached camera frames at ~30 Hz without waiting for inference."""
+        if self.closed:
+            return
+        camera_id=self.camera.currentData()
+        camera=next((c for c in self.service.cameras if c.device['id']==camera_id),None)
+        snapshot=camera.snapshot() if camera is not None else None
+        frame=snapshot['frame'] if snapshot else None
+        if frame is None:
+            self.last_preview_timestamp=None
+            self.preview.setText('Brak aktualnego obrazu z wybranej kamery.')
+            self.candidate=None
+            self.capture.setEnabled(False)
+            return
+        stamp=snapshot['timestamp']
+        if stamp==self.last_preview_timestamp:
+            return
+        self.last_preview_timestamp=stamp
+        # Only recent inference rectangles may be overlaid on the live image.
+        analysis=self.analysis
+        if (analysis and analysis['camera_id']==camera_id
+                and time.monotonic()-analysis['sampled_at']<=0.5
+                and analysis.get('frame') is not None
+                and analysis['frame'].shape==frame.shape):
+            for x,y,w,h in analysis.get('boxes',[]):
+                cv2.rectangle(frame,(x,y),(x+w,y+h),(0,200,0) if analysis['count']==1 else (0,180,255),2)
+        rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
+        image=G.QImage(rgb.data,rgb.shape[1],rgb.shape[0],rgb.strides[0],G.QImage.Format_RGB888).copy()
+        self.preview.setPixmap(G.QPixmap.fromImage(image).scaled(self.preview.size(),C.Qt.KeepAspectRatio,C.Qt.FastTransformation))
 
     def capture_face(self):
         sample=self.candidate
@@ -150,4 +182,6 @@ class EnrollmentDialog(W.QDialog):
     def stop_preview(self,*_):
         self.closed=True
         self.timer.stop()
+        self.preview_timer.stop()
+        self.analysis=None
         self.candidate=None

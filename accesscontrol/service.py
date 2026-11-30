@@ -144,13 +144,7 @@ class AccessService:
         diagnostic+=quality
         if snapshot.get('error'):
             diagnostic+=' Szczegóły kamery: '+label(snapshot['error'])
-        # Rectangles are shown only in enrollment, never in the wall controller.
-        if frame is not None:
-            import cv2
-            frame=frame.copy()
-            for x,y,w,h in boxes:
-                cv2.rectangle(frame,(x,y),(x+w,y+h),(0,200,0) if count==1 else (0,180,255),2)
-        return dict(camera_id=camera_id,count=count,embedding=embedding,frame=frame,
+        return dict(camera_id=camera_id,count=count,embedding=embedding,frame=frame,boxes=boxes,
                     model=self.engine.identifier,reason=reason,diagnostic=diagnostic,sampled_at=sampled_at)
 
     def enroll(self,operator,user,camera_id):

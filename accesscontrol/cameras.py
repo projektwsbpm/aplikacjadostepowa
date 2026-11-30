@@ -60,6 +60,7 @@ class Camera:
                 cap=cv2.VideoCapture(index,backend)
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH,640)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT,480)
+                cap.set(cv2.CAP_PROP_FPS,30)
                 while cap.isOpened() and not self._stop.is_set():
                     ok,frame=cap.read()
                     if not ok:
@@ -69,7 +70,8 @@ class Camera:
                         self.last_frame=time.monotonic()
                         self.ever_online=True
                         self.error=''
-                    self._stop.wait(0.035)
+                    # read() is paced by the camera; avoid adding a 35 ms delay.
+                    self._stop.wait(0.001)
                 with self._lock:
                     self.error='Camera did not return a frame'
             except Exception as exc:

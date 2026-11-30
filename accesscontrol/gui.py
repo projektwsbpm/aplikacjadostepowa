@@ -775,13 +775,13 @@ class MainWindow(W.QMainWindow):
             self.display('Zatwierdzono','#4ade80')
         elif outcome=='retry':
             messages={
-                'no_usable_face':'Nie wykryto twarzy — spójrz w kamerę',
+                'no_usable_face':'Nie wykryto twarzy',
                 'multiple_faces':'Wykryto więcej niż jedną twarz',
                 'different_people':'Różne osoby przed kamerami — spróbuj ponownie',
                 'inconsistent_camera_results':'Niezgodne wyniki kamer — spróbuj ponownie',
                 'ambiguous_match':'Niejednoznaczne rozpoznanie — spróbuj ponownie',
                 'camera_unavailable':'Kamera niedostępna — sprawdź podłączenie i uprawnienia',
-                'camera_image_blocked':'Kamera może być wyłączona lub zasłonięta — sprawdź oświetlenie',
+                'camera_image_blocked':'Nie wykryto twarzy, sprawdź czy kamera jest włączona',
                 'cancelled':'Anulowano próbę wejścia',
                 'cameras_recovered':'Kamery odzyskały obraz — rozpocznij skanowanie',
             }

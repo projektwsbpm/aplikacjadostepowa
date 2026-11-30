@@ -67,7 +67,7 @@ class Camera:
                     ok,frame=cap.read()
                     if not ok:
                         break
-                    dark=is_nearly_black(frame)
+                    dark=is_blank_camera_frame(frame)
                     with self._lock:
                         self.frame=frame
                         self.last_frame=time.monotonic()
@@ -168,3 +168,15 @@ def is_nearly_black(frame):
     """Conservative image-health hint, independent of biometric matching."""
     grey=cv2.cvtColor(frame[::8,::8],cv2.COLOR_BGR2GRAY)
     return float(grey.mean())<8 and float(np.mean(grey<=12))>=0.98
+
+
+def is_blank_camera_frame(frame):
+    """Detect black or predominantly uniform neutral grey, excluding white backgrounds."""
+    if is_nearly_black(frame):
+        return True
+    sample=frame[::8,::8].astype(np.float32)
+    grey=sample.mean(axis=2)
+    median=float(np.median(grey))
+    neutral=(sample.max(axis=2)-sample.min(axis=2))<=8
+    uniform=np.abs(grey-median)<=6
+    return median<220 and float(np.mean(neutral & uniform))>=0.95

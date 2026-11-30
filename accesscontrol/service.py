@@ -128,10 +128,8 @@ class AccessService:
         quality=''
         if frame is None:
             issue=snapshot.get('image_issue')
-            if issue=='dark':
-                reason='Obraz jest niemal czarny. Kamera może być wyłączona, zasłonięta lub jest zbyt ciemno.'
-            elif issue=='dark_pending':
-                reason='Sprawdzanie ciemnego obrazu… Odsłoń kamerę i popraw oświetlenie.'
+            if issue in ('dark','dark_pending'):
+                reason='Nie wykryto twarzy, sprawdź czy kamera jest włączona'
             else:
                 reason='Brak aktualnego obrazu. Sprawdź kamerę, USB i dostęp do kamery w Windows.'
             resolution='brak'
@@ -142,7 +140,7 @@ class AccessService:
             grey=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
             quality=f'; jasność (0–255): {grey.mean():.0f}; szczegółowość obrazu: {cv2.Laplacian(grey,cv2.CV_64F).var():.1f}'
             if count==0:
-                reason='Nie wykryto twarzy. Spójrz w kamerę, zbliż się i popraw oświetlenie.'
+                reason='Nie wykryto twarzy'
             elif count>1:
                 reason=f'Wykryto twarze: {count}. W kadrze musi pozostać tylko jedna osoba.'
             elif embedding is None:

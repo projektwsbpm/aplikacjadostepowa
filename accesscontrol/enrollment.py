@@ -133,7 +133,8 @@ class EnrollmentDialog(W.QDialog):
         frame=snapshot['frame'] if snapshot else None
         if frame is None:
             self.last_preview_timestamp=None
-            self.preview.setText('Brak aktualnego obrazu z wybranej kamery.')
+            self.preview.setText('Nie wykryto twarzy, sprawdź czy kamera jest włączona'
+                if snapshot and snapshot.get('image_issue') else 'Brak aktualnego obrazu z wybranej kamery.')
             self.candidate=None
             self.capture.setEnabled(False)
             return

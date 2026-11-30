@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5
+
+- Show the camera power hint for black or predominantly uniform grey frames.
+- Keep the plain no-face message for white backgrounds and other scenes without a face.
+
 ## 1.0.4
 
 - Restore PIN keyboard focus after asynchronous refresh; number row/numpad, Enter and Backspace work without refocusing.

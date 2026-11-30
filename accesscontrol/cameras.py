@@ -39,6 +39,8 @@ class Camera:
         self.frame=None
         self.last_frame=0.0
         self.ever_online=False
+        self.dark_since=None
+        self.image_issue=None
         self.error='Waiting for first frame'
         self.thread=threading.Thread(target=self._run,daemon=True,name=f"camera-{device['id']}")
         self.thread.start()
@@ -65,10 +67,18 @@ class Camera:
                     ok,frame=cap.read()
                     if not ok:
                         break
+                    dark=is_nearly_black(frame)
                     with self._lock:
                         self.frame=frame
                         self.last_frame=time.monotonic()
-                        self.ever_online=True
+                        if dark:
+                            if self.dark_since is None:
+                                self.dark_since=self.last_frame
+                            self.image_issue='dark' if self.last_frame-self.dark_since>=2 else 'dark_pending'
+                        else:
+                            self.dark_since=None
+                            self.image_issue=None
+                            self.ever_online=True
                         self.error=''
                     # read() is paced by the camera; avoid adding a 35 ms delay.
                     self._stop.wait(0.001)
@@ -87,8 +97,11 @@ class Camera:
             age=time.monotonic()-self.last_frame
             state='online' if age<timeout else ('unavailable' if self.ever_online else 'unverified')
             # Frames older than 0.75 s must never be used for recognition.
-            frame=self.frame.copy() if self.frame is not None and age<0.75 else None
-            return dict(state=state,frame=frame,timestamp=self.last_frame,error=self.error,device=self.device)
+            issue=self.image_issue if age<0.75 else None
+            if issue:
+                state='obscured' if issue=='dark' else 'checking_image'
+            frame=self.frame.copy() if self.frame is not None and age<0.75 and not issue else None
+            return dict(state=state,frame=frame,timestamp=self.last_frame,error=self.error,device=self.device,image_issue=issue)
 
     def stop(self):
         self._stop.set()
@@ -149,3 +162,9 @@ class FaceEngine:
 def quality_suspicion(frame):
     grey=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
     return float(cv2.Laplacian(grey,cv2.CV_64F).var())<20.0
+
+
+def is_nearly_black(frame):
+    """Conservative image-health hint, independent of biometric matching."""
+    grey=cv2.cvtColor(frame[::8,::8],cv2.COLOR_BGR2GRAY)
+    return float(grey.mean())<8 and float(np.mean(grey<=12))>=0.98

@@ -149,12 +149,18 @@ class EnrollmentDialog(W.QDialog):
                 and analysis['frame'].shape==frame.shape):
             for x,y,w,h in analysis.get('boxes',[]):
                 cv2.rectangle(frame,(x,y),(x+w,y+h),(0,200,0) if analysis['count']==1 else (0,180,255),2)
-        rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
+        rgb=cv2.cvtColor(cv2.flip(frame,1),cv2.COLOR_BGR2RGB)
         image=G.QImage(rgb.data,rgb.shape[1],rgb.shape[0],rgb.strides[0],G.QImage.Format_RGB888).copy()
         self.preview.setPixmap(G.QPixmap.fromImage(image).scaled(self.preview.size(),C.Qt.KeepAspectRatio,C.Qt.FastTransformation))
 
     def capture_face(self):
         sample=self.candidate
+        camera=next((c for c in self.service.cameras if c.device['id']==self.camera.currentData()),None)
+        if camera is None or camera.snapshot()['frame'] is None:
+            self.candidate=None
+            self.capture.setEnabled(False)
+            self.status.setText('Brak poprawnego obrazu z kamery. Odsłoń kamerę lub sprawdź połączenie.')
+            return
         if not sample or time.monotonic()-sample['sampled_at']>1:
             self.capture.setEnabled(False)
             self.status.setText('Obraz jest nieaktualny. Zaczekaj na nową klatkę i spróbuj ponownie.')

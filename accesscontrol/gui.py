@@ -101,6 +101,7 @@ class MainWindow(W.QMainWindow):
         self.operator_list=[]
         self.seen_events=set()
         self.camera_log_busy=False
+        self.restore_cameras_pending=False
         self.bus=Bus(self)
         self.bus.done.connect(self._done)
         APP_DIR.mkdir(parents=True,exist_ok=True)
@@ -132,6 +133,7 @@ class MainWindow(W.QMainWindow):
         self.build_controller()
         self.build_management()
         self.build_diagnostics()
+        self.tabs.currentChanged.connect(lambda _:self.focus_pending_pin())
         self.setCentralWidget(central)
         self.setStyleSheet('''QWidget {font-size:13px;background:#17202d;color:#e2e8f0;} QMainWindow,QDialog {background:#17202d;color:#e2e8f0;}
             QLabel,QGroupBox,QCheckBox {color:#e2e8f0;} QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTableWidget,QTextEdit {
@@ -242,7 +244,9 @@ class MainWindow(W.QMainWindow):
         keys=W.QGridLayout()
         for i,label in enumerate(['1','2','3','4','5','6','7','8','9','⌫','0','OK']):
             handler=self.submit_pin if label=='OK' else (self.pin_input.backspace if label=='⌫' else lambda checked=False,t=label:self.pin_input.insert(t))
-            keys.addWidget(button(label,handler),i//3,i%3)
+            key_button=button(label,handler)
+            key_button.setFocusPolicy(C.Qt.NoFocus)
+            keys.addWidget(key_button,i//3,i%3)
         pin_layout.addLayout(keys)
         layout.addWidget(self.pin_panel)
         self.pin_panel.hide()
@@ -415,6 +419,14 @@ class MainWindow(W.QMainWindow):
         self.settings_group.setEnabled(not bootstrap and allowed)
         self.terminal.setVisible(bootstrap or 'diagnostics.view' in self.permissions)
         self.start_camera_button.setEnabled(bool(self.db) and allowed)
+        if pending and not self.busy:
+            C.QTimer.singleShot(0,self.focus_pending_pin)
+
+    def focus_pending_pin(self):
+        if (not self.busy and self.service and self.service.pending and
+                self.tabs.currentIndex()==0 and self.pin_panel.isVisible() and
+                self.pin_input.isEnabled() and W.QApplication.activeModalWidget() is None):
+            self.pin_input.setFocus(C.Qt.OtherFocusReason)
 
     def config_values(self):
         return dict(self.config,server=self.server.text().strip(),database=self.database.text().strip(),
@@ -439,6 +451,7 @@ class MainWindow(W.QMainWindow):
             self.db=database
             self.config=cfg
             self.service=AccessService(db,cfg)
+            self.restore_cameras_pending=bool(cfg.get('cameras'))
             self.mode_label.clear()
             save_config(cfg)
             if self.remember.isChecked() and not cfg['integrated']:
@@ -494,6 +507,9 @@ class MainWindow(W.QMainWindow):
                 text=f"{event['created_at']} · {label(event['event_type'])} · osoba={event.get('subject_user_id')} · {details_text(event['details_json'])}{notified}"
                 kind='success' if event['event_type']=='access_granted' else ('error' if event['severity'] in ('warning','error') or event['event_type']=='access_denied' else 'technical')
                 self.log(text,kind)
+            if self.restore_cameras_pending:
+                self.restore_cameras_pending=False
+                C.QTimer.singleShot(0,self.restore_saved_cameras)
         self.run(work,done)
 
     def switch_operator(self):
@@ -646,6 +662,36 @@ class MainWindow(W.QMainWindow):
         if path:
             field.setText(path)
 
+    def restore_saved_cameras(self):
+        if not self.service or self.busy or self.service.cameras:
+            return
+        if 'settings.manage' not in self.permissions:
+            self.log('Automatyczny start kamer: wybrany operator nie ma uprawnień do konfiguracji.','info')
+            return
+        saved=self.config.get('cameras',[])
+        expected=1 if self.config.get('single_camera_test',False) else 2
+        if len(saved)!=expected:
+            self.log('Automatyczny start kamer: wybierz i uruchom kamery w Konfiguracji, aby zapamiętać komplet urządzeń.','info')
+            return
+        def done(devices):
+            available={d['identifier']:d for d in devices}
+            missing=[d['name'] for d in saved if d['identifier'] not in available]
+            if missing:
+                self.log('Automatyczny start kamer: brakuje zapamiętanego urządzenia: '+', '.join(missing),'error')
+                self.camera_state.setText('Nie znaleziono zapamiętanej kamery — sprawdź podłączenie.')
+                return
+            self.devices=devices
+            for combo in (self.camera_a,self.camera_b):
+                combo.clear()
+                for device in devices:
+                    combo.addItem(device['name'],device['identifier'])
+            for combo,device in zip((self.camera_a,self.camera_b),saved):
+                combo.setCurrentIndex(combo.findData(device['identifier']))
+            self.single_camera.setChecked(expected==1)
+            self.log('Automatyczne uruchamianie zapamiętanych kamer…','info')
+            self.start_cameras()
+        self.run(detect_devices,done)
+
     def detect(self):
         def done(devices):
             self.devices=devices
@@ -724,11 +770,22 @@ class MainWindow(W.QMainWindow):
         self.pin_panel.setVisible(outcome=='pending')
         if outcome=='pending':
             self.display('Sprawdź kamerę — podaj PIN' if reason=='camera_check_pin' else 'Podaj PIN','#facc15')
-            self.pin_input.setFocus()
+            # Focus is restored after permissions/refresh re-enable the PIN panel.
         elif outcome=='granted':
             self.display('Zatwierdzono','#4ade80')
         elif outcome=='retry':
-            self.display('Spróbuj ponownie — jedna osoba przed kamerą','#facc15')
+            messages={
+                'no_usable_face':'Nie wykryto twarzy — spójrz w kamerę',
+                'multiple_faces':'Wykryto więcej niż jedną twarz',
+                'different_people':'Różne osoby przed kamerami — spróbuj ponownie',
+                'inconsistent_camera_results':'Niezgodne wyniki kamer — spróbuj ponownie',
+                'ambiguous_match':'Niejednoznaczne rozpoznanie — spróbuj ponownie',
+                'camera_unavailable':'Kamera niedostępna — sprawdź podłączenie i uprawnienia',
+                'camera_image_blocked':'Kamera może być wyłączona lub zasłonięta — sprawdź oświetlenie',
+                'cancelled':'Anulowano próbę wejścia',
+                'cameras_recovered':'Kamery odzyskały obraz — rozpocznij skanowanie',
+            }
+            self.display(messages.get(reason,'Spróbuj ponownie'),'#facc15')
         else:
             self.display('Dostęp odrzucony','#f87171')
         self.log(f'Próba wejścia: {label(outcome)}; powód: {label(reason)}','success' if outcome=='granted' else ('error' if outcome in ('denied','error') else 'info'))

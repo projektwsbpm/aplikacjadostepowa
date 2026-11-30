@@ -75,6 +75,11 @@ class AccessService:
                 decision=Decision('retry','cancelled')
             else:
                 decision=decide_face(observations,settings)
+                if decision.reason=='no_usable_face':
+                    current=self.snapshots(settings)
+                    if current and all(s['frame'] is None for s in current):
+                        reason='camera_image_blocked' if any(s.get('image_issue') for s in current) else 'camera_unavailable'
+                        decision=Decision('retry',reason)
             outcome,reason=self.db.finish_attempt(aid,decision,observations or list(seen.values()))
             if outcome=='pending':
                 self.pending=dict(aid=aid,settings=settings,method='face_pin',expires=time.monotonic()+settings['pin_timeout_seconds'])
@@ -122,7 +127,13 @@ class AccessService:
         boxes=[]
         quality=''
         if frame is None:
-            reason='Brak aktualnego obrazu. Sprawdź kamerę, USB i dostęp do kamery w Windows.'
+            issue=snapshot.get('image_issue')
+            if issue=='dark':
+                reason='Obraz jest niemal czarny. Kamera może być wyłączona, zasłonięta lub jest zbyt ciemno.'
+            elif issue=='dark_pending':
+                reason='Sprawdzanie ciemnego obrazu… Odsłoń kamerę i popraw oświetlenie.'
+            else:
+                reason='Brak aktualnego obrazu. Sprawdź kamerę, USB i dostęp do kamery w Windows.'
             resolution='brak'
         else:
             count,embedding,boxes=self.engine.extract_details(frame)
@@ -162,7 +173,7 @@ class AccessService:
             state=snapshot['state']
             if self.last_states.get(cid)!=state:
                 self.last_states[cid]=state
-                recipients=('service',) if state=='unavailable' else ()
+                recipients=('service',) if state in ('unavailable','obscured') else ()
                 changes.append((cid,'camera_'+state,{'camera':snapshot['device']['name'],'detail':snapshot['error']},recipients))
             frame=snapshot['frame']
             if frame is not None and quality_suspicion(frame) and time.monotonic()-self.last_quality.get(cid,0)>60:

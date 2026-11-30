@@ -397,11 +397,21 @@ class Database:
             settings=json.loads(cur.execute('SELECT TOP(1) settings_json FROM dbo.settings_revisions ORDER BY id DESC').fetchval())
             years=int(settings['access_history_retention_years'])
             self.lock(cur,'FaceAccessControl.Retention')
-            cur.execute('DECLARE @cutoff datetime2=DATEADD(year,?,SYSUTCDATETIME()); SELECT id INTO #old_attempts FROM dbo.access_attempts WHERE finished_at<@cutoff; SELECT e.id INTO #old_events FROM dbo.system_events e WHERE e.access_attempt_id IN (SELECT id FROM #old_attempts) OR (e.access_attempt_id IS NULL AND e.created_at<@cutoff)',-years)
-            count=cur.execute('SELECT COUNT(*) FROM #old_attempts').fetchval()
-            cur.execute('DELETE dbo.notifications WHERE event_id IN (SELECT id FROM #old_events)')
-            cur.execute('DELETE dbo.system_events WHERE id IN (SELECT id FROM #old_events)')
-            cur.execute('DELETE dbo.camera_observations WHERE access_attempt_id IN (SELECT id FROM #old_attempts)')
-            cur.execute('DELETE dbo.access_attempts WHERE id IN (SELECT id FROM #old_attempts)')
+            # Parameterized ODBC batches have their own scope. Keep selected IDs and
+            # deletes in one batch instead of referencing escaped temporary tables.
+            count=cur.execute("""SET NOCOUNT ON;
+                DECLARE @cutoff datetime2=DATEADD(year,?,SYSUTCDATETIME());
+                DECLARE @old_attempts TABLE(id bigint PRIMARY KEY);
+                DECLARE @old_events TABLE(id bigint PRIMARY KEY);
+                INSERT @old_attempts SELECT id FROM dbo.access_attempts WHERE finished_at<@cutoff;
+                INSERT @old_events SELECT e.id FROM dbo.system_events e
+                    WHERE e.access_attempt_id IN (SELECT id FROM @old_attempts)
+                    OR (e.access_attempt_id IS NULL AND e.created_at<@cutoff);
+                DECLARE @count int=(SELECT COUNT(*) FROM @old_attempts);
+                DELETE dbo.notifications WHERE event_id IN (SELECT id FROM @old_events);
+                DELETE dbo.system_events WHERE id IN (SELECT id FROM @old_events);
+                DELETE dbo.camera_observations WHERE access_attempt_id IN (SELECT id FROM @old_attempts);
+                DELETE dbo.access_attempts WHERE id IN (SELECT id FROM @old_attempts);
+                SET NOCOUNT OFF; SELECT @count;""",-years).fetchval()
             self.event(cur,'history_retention_applied',{'years':years,'attempts_removed':count},operator)
             return count

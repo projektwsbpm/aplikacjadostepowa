@@ -289,11 +289,17 @@ def test_pin_keyboard_after_async_refresh(tmp_path,monkeypatch):
 def test_camera_black_frames_and_retry_messages(tmp_path,monkeypatch):
     import numpy as np
     import threading
-    from accesscontrol.cameras import Camera,is_nearly_black
+    from accesscontrol.cameras import Camera,is_nearly_black,is_blank_camera_frame
     from accesscontrol import gui
     from PySide6 import QtWidgets as W,QtCore as C
     assert is_nearly_black(np.zeros((80,120,3),dtype=np.uint8))
     assert not is_nearly_black(np.full((80,120,3),80,dtype=np.uint8))
+    for level in (0,40,128,200):
+        assert is_blank_camera_frame(np.full((80,120,3),level,dtype=np.uint8))
+    assert not is_blank_camera_frame(np.full((80,120,3),255,dtype=np.uint8))
+    assert not is_blank_camera_frame(np.full((80,120,3),(40,120,200),dtype=np.uint8))
+    scene=np.random.default_rng(7).integers(0,255,(80,120,3),dtype=np.uint8)
+    assert not is_blank_camera_frame(scene)
     camera=Camera.__new__(Camera)
     camera._lock=threading.Lock();camera.last_frame=time.monotonic()
     camera.frame=np.zeros((80,120,3),dtype=np.uint8)
@@ -304,6 +310,13 @@ def test_camera_black_frames_and_retry_messages(tmp_path,monkeypatch):
     service=AccessService(DBStub(),{})
     service.cameras=[camera,camera]
     assert not service.pin_only(DEFAULT_SETTINGS)
+    from types import SimpleNamespace
+    service.engine=SimpleNamespace(identifier='test',extract_details=lambda frame:(0,None,[]))
+    assert service.enrollment_sample(1)['reason']=='Nie wykryto twarzy, sprawdź czy kamera jest włączona'
+    camera.image_issue='dark_pending'
+    assert service.enrollment_sample(1)['reason']=='Nie wykryto twarzy, sprawdź czy kamera jest włączona'
+    camera.image_issue=None;camera.frame[:]=255
+    assert service.enrollment_sample(1)['reason']=='Nie wykryto twarzy'
     camera.image_issue=None;camera.frame[:]=80
     assert camera.snapshot()['frame'] is not None
     camera.last_frame=time.monotonic()-10
@@ -313,7 +326,7 @@ def test_camera_black_frames_and_retry_messages(tmp_path,monkeypatch):
     monkeypatch.setattr(gui,'load_config',lambda:{})
     app=W.QApplication.instance() or W.QApplication([])
     window=gui.MainWindow()
-    for reason,phrase in [('camera_unavailable','Kamera niedostępna'),('camera_image_blocked','zasłonięta'),('no_usable_face','Nie wykryto twarzy'),('multiple_faces','więcej niż jedną')]:
+    for reason,phrase in [('camera_unavailable','Kamera niedostępna'),('camera_image_blocked','Nie wykryto twarzy, sprawdź czy kamera jest włączona'),('no_usable_face','Nie wykryto twarzy'),('multiple_faces','więcej niż jedną')]:
         window.show_result(dict(outcome='retry',reason=reason))
         assert phrase in window.screen.text()
     window.close();window.deleteLater()

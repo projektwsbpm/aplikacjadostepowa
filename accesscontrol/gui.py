@@ -355,6 +355,7 @@ class MainWindow(W.QMainWindow):
             form.addRow(SETTING_LABELS[key],field)
         form.addRow(W.QLabel('Wskaźnik dopasowania: cosinus × 100 (ograniczony); skala robocza, nie prawdopodobieństwo.'))
         form.addRow(button('Zapisz ustawienia',self.save_settings))
+        form.addRow(button('Przywróć domyślne',self.restore_default_settings))
         form.addRow(button('Usuń historię starszą niż okres retencji',self.apply_retention))
         body.addWidget(self.settings_group)
         scroll.setWidget(contents)
@@ -741,6 +742,11 @@ class MainWindow(W.QMainWindow):
         settings={key:field.value() for key,field in self.setting_fields.items()}
         db,op=self.db,self.operator
         self.run(lambda:db.save_settings(op,settings),lambda _:self.mutated('Zapisano nową wersję ustawień.'))
+
+    def restore_default_settings(self):
+        db,op=self.db,self.operator
+        self.run(lambda:db.save_settings(op,dict(DEFAULT_SETTINGS)),
+                 lambda _:self.mutated('Przywrócono i zapisano domyślne progi, czasy oraz pozostałe ustawienia działania.'))
 
     def apply_retention(self):
         years=self.settings['access_history_retention_years']

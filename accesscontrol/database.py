@@ -1,6 +1,7 @@
 """SQL Server persistence and authorization. Every write uses a transaction."""
 import json
 import re
+import numpy as np
 from contextlib import contextmanager
 import pyodbc
 from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path
@@ -153,10 +154,14 @@ class Database:
             self.authorize(cur, operator, 'users.view')
             return rows(cur.execute("SELECT id,first_name,last_name,status FROM dbo.users WHERE status<>'deleted' ORDER BY id"))
 
-    def save_person(self, operator, first, last, status='active', user=None, pin=None):
+    def save_person(self, operator, first, last, status='active', user=None, pin=None, model=None, embedding=None):
         if not first.strip() or not last.strip() or status not in ('active','blocked'):
             raise ValueError('Provide first name, last name and a valid status.')
         editing = user is not None
+        if not editing:
+            if pin is None:
+                raise ValueError('Nowa osoba musi mieć PIN.')
+            embedding=self.validate_embedding(model,embedding)
         if pin is not None:
             validate_pin(pin)
         with self.transaction() as cur:
@@ -172,6 +177,9 @@ class Database:
                 if editing:
                     self.authorize(cur, operator, 'pins.change')
                 self.set_pin_in_transaction(cur, user, pin)
+            if not editing:
+                cur.execute("INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension) VALUES (?,?,?,'float32-le',?)",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
+                self.event(cur,'face_enrolled',{'model':model},operator,user)
             self.event(cur, 'person_saved', {'status': status}, operator, user)
         return user
 
@@ -211,7 +219,17 @@ class Database:
             cur.execute("UPDATE dbo.users SET status='deleted',first_name='Deleted',last_name='Person',deleted_at=SYSUTCDATETIME(),updated_at=SYSUTCDATETIME() WHERE id=?",user)
             self.event(cur,'person_deleted',{},operator,user)
 
+    @staticmethod
+    def validate_embedding(model,embedding):
+        if not isinstance(model,str) or not model.strip() or embedding is None:
+            raise ValueError('Najpierw dodaj twarz. Osoba nie została zapisana.')
+        embedding=np.asarray(embedding,dtype=np.float32)
+        if embedding.ndim!=1 or not 1<=embedding.size<=4096 or not np.all(np.isfinite(embedding)) or np.linalg.norm(embedding)<=0:
+            raise ValueError('Niepoprawny wzorzec twarzy. Dodaj twarz ponownie.')
+        return embedding
+
     def enroll(self, operator, user, model, embedding):
+        embedding=self.validate_embedding(model,embedding)
         with self.transaction() as cur:
             self.authorize(cur,operator,'users.edit')
             self.lock(cur,'FaceAccessControl.Credentials')

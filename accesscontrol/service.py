@@ -107,17 +107,59 @@ class AccessService:
             self.db.finish_attempt(self.pending['aid'],Decision('retry',reason))
             self.pending=None
 
+    def enrollment_sample(self,camera_id):
+        if self.engine is None:
+            raise ValueError('Najpierw wczytaj modele rozpoznawania.')
+        snapshot=next((c.snapshot() for c in self.cameras if c.device['id']==camera_id),None)
+        if snapshot is None:
+            raise ValueError('Wybrana kamera nie jest uruchomiona.')
+        frame=snapshot['frame']
+        sampled_at=time.monotonic()
+        age=max(0,sampled_at-snapshot['timestamp']) if snapshot['timestamp'] else None
+        name=snapshot['device']['name']
+        count=None
+        embedding=None
+        boxes=[]
+        quality=''
+        if frame is None:
+            reason='Brak aktualnego obrazu. Sprawdź kamerę, USB i dostęp do kamery w Windows.'
+            resolution='brak'
+        else:
+            count,embedding,boxes=self.engine.extract_details(frame)
+            resolution=f'{frame.shape[1]} × {frame.shape[0]}'
+            import cv2
+            grey=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+            quality=f'; jasność (0–255): {grey.mean():.0f}; szczegółowość obrazu: {cv2.Laplacian(grey,cv2.CV_64F).var():.1f}'
+            if count==0:
+                reason='Nie wykryto twarzy. Spójrz w kamerę, zbliż się i popraw oświetlenie.'
+            elif count>1:
+                reason=f'Wykryto twarze: {count}. W kadrze musi pozostać tylko jedna osoba.'
+            elif embedding is None:
+                reason='Wykryto twarz, ale nie udało się utworzyć wzorca.'
+            else:
+                reason='Wykryto jedną twarz. Kliknij „Dodaj twarz”.'
+        from .polish import label
+        age_text=f'{age:.2f} s' if age is not None else 'brak pierwszej klatki'
+        diagnostic=f'kamera: {name}; stan: {label(snapshot["state"])}; obraz: {resolution}; wiek: {age_text}; liczba twarzy: {count if count is not None else "brak obrazu"}; {reason}'
+        diagnostic+=quality
+        if snapshot.get('error'):
+            diagnostic+=' Szczegóły kamery: '+label(snapshot['error'])
+        # Rectangles are shown only in enrollment, never in the wall controller.
+        if frame is not None:
+            import cv2
+            frame=frame.copy()
+            for x,y,w,h in boxes:
+                cv2.rectangle(frame,(x,y),(x+w,y+h),(0,200,0) if count==1 else (0,180,255),2)
+        return dict(camera_id=camera_id,count=count,embedding=embedding,frame=frame,
+                    model=self.engine.identifier,reason=reason,diagnostic=diagnostic,sampled_at=sampled_at)
+
     def enroll(self,operator,user,camera_id):
         if self.engine is None:
             self.load_models()
-        _,settings=self.db.settings()
-        snapshot=next((s for s in self.snapshots(settings) if s['device']['id']==camera_id),None)
-        if not snapshot or snapshot['frame'] is None:
-            raise ValueError('Selected camera has no fresh image.')
-        count,embedding=self.engine.extract(snapshot['frame'])
-        if count!=1:
-            raise ValueError('Enrollment requires exactly one visible face.')
-        self.db.enroll(operator,user,self.engine.identifier,embedding)
+        sample=self.enrollment_sample(camera_id)
+        if sample['count']!=1 or sample['embedding'] is None:
+            raise ValueError(sample['diagnostic'])
+        self.db.enroll(operator,user,sample['model'],sample['embedding'])
 
     def camera_changes(self,settings):
         changes=[]

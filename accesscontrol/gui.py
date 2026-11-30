@@ -150,6 +150,19 @@ class MainWindow(W.QMainWindow):
         self.log(f'Uruchomiono Face Access Control {__version__}. Powiadomienia są symulowane.','technical')
         self.apply_permissions()
         self.tabs.setCurrentIndex(2)
+        C.QTimer.singleShot(0,self.auto_connect)
+
+    def auto_connect(self):
+        if self.db is not None or self.busy:
+            return
+        if not self.config.get('server') or not self.config.get('database'):
+            return
+        if not self.config.get('integrated',True) and not self.password.text():
+            self.log('Automatyczne połączenie: brak zapamiętanego hasła SQL. Podaj hasło w Konfiguracji i zaznacz „Zapamiętaj hasło”.','info')
+            return
+        self.log('Automatyczne łączenie z zapamiętaną bazą danych…','info')
+        self.connection_label.setText('Łączenie z bazą…')
+        self.connect_db()
 
     @property
     def operator(self):
@@ -175,6 +188,8 @@ class MainWindow(W.QMainWindow):
         if exclusive:
             self.busy=False
         if error:
+            if self.db is None:
+                self.connection_label.setText('Brak połączenia z bazą')
             message=error_text(error)
             if self.password.text():
                 message=message.replace(self.password.text(),'[redacted]')
@@ -500,19 +515,44 @@ class MainWindow(W.QMainWindow):
         self.refresh()
 
     def add_person(self):
-        self.person_dialog()
+        self.open_enrollment()
+
+    def open_enrollment(self,person=None):
+        if not self.service or not self.service.cameras:
+            W.QMessageBox.information(self,'Rejestracja twarzy','Najpierw uruchom kamerę w zakładce Konfiguracja.')
+            return
+        service=self.service
+        def show_dialog(_=None):
+            from .enrollment import EnrollmentDialog
+            dialog=EnrollmentDialog(self,service,creating=person is None)
+            if dialog.exec()!=W.QDialog.Accepted:
+                self.log('Anulowano formularz rejestracji; nie zapisano nowej osoby ani twarzy.','info')
+                dialog.deleteLater()
+                return
+            model,embedding=dialog.captured
+            db,op=self.db,self.operator
+            if person is None:
+                first,last,pin=dialog.first.text().strip(),dialog.last.text().strip(),dialog.pin.text()
+                self.run(lambda:db.save_person(op,first,last,pin=pin,model=model,embedding=embedding),
+                         lambda _:self.mutated('Zapisano osobę, PIN i twarz.'))
+            else:
+                self.run(lambda:db.enroll(op,person['id'],model,embedding),lambda _:self.mutated('Zarejestrowano twarz.'))
+            dialog.pin.clear()
+            dialog.deleteLater()
+        if service.engine is None:
+            self.run(service.load_models,show_dialog)
+        else:
+            show_dialog()
 
     def edit_person(self):
         person=self.selected_person()
         if person:
             self.person_dialog(person)
 
-    def person_dialog(self,person=None):
+    def person_dialog(self,person):
         fields=[('first','Imię',W.QLineEdit(person['first_name'] if person else '')),
                 ('last','Nazwisko',W.QLineEdit(person['last_name'] if person else '')),
                 ('status','Status',choices([('Aktywna','active'),('Zablokowana','blocked')],person['status'] if person else 'active'))]
-        if not person:
-            fields.append(('pin','Unikalny PIN (4–8 cyfr)',secret()))
         values=form_dialog(self,'Edytuj osobę' if person else 'Dodaj osobę',fields)
         if values:
             db,op=self.db,self.operator
@@ -546,17 +586,8 @@ class MainWindow(W.QMainWindow):
 
     def enroll(self):
         person=self.selected_person()
-        if not person:
-            return
-        cameras=self.service.cameras
-        if not cameras:
-            W.QMessageBox.information(self,'Rejestracja twarzy','Najpierw uruchom kamery w zakładce Konfiguracja.')
-            return
-        values=form_dialog(self,'Rejestracja twarzy — spójrz w wybraną kamerę',[
-            ('camera','Kamera rejestrująca',choices([(c.device['name'],c.device['id']) for c in cameras]))])
-        if values:
-            service,op=self.service,self.operator
-            self.run(lambda:service.enroll(op,person['id'],values['camera']),lambda _:self.mutated('Zarejestrowano twarz.'))
+        if person:
+            self.open_enrollment(person)
 
     def add_role(self):
         self.role_dialog()

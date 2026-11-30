@@ -103,18 +103,23 @@ class FaceEngine:
         self.lock=threading.Lock()
 
     def extract(self, frame):
+        count,embedding,_=self.extract_details(frame)
+        return count,embedding
+
+    def extract_details(self, frame):
         with self.lock:
             self.detector.setInputSize((frame.shape[1],frame.shape[0]))
             _,faces=self.detector.detect(frame)
             count=0 if faces is None else len(faces)
+            boxes=[] if faces is None else [tuple(int(v) for v in face[:4]) for face in faces]
             if count!=1:
-                return count,None
+                return count,None,boxes
             aligned=self.recognizer.alignCrop(frame,faces[0])
             embedding=self.recognizer.feature(aligned).flatten().astype(np.float32)
             norm=np.linalg.norm(embedding)
             if not np.isfinite(norm) or norm<=0:
                 raise ValueError('Invalid face embedding')
-            return 1,embedding/norm
+            return 1,embedding/norm,boxes
 
     def observe(self, frame, camera_id, templates):
         count,embedding=self.extract(frame)

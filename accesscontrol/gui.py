@@ -727,4 +727,6 @@ def main():
         return 1
     window=MainWindow()
     window.show()
+    if '--smoke-test' in sys.argv:
+        C.QTimer.singleShot(750,app.quit)
     return app.exec()

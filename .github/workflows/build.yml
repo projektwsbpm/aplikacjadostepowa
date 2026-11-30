@@ -1,0 +1,56 @@
+name: Validate and build Windows
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sql-and-rules:
+    runs-on: ubuntu-24.04
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: TestOnly_StrongPass_2026!
+        ports: ['1433:1433']
+        options: >-
+          --health-cmd="/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'TestOnly_StrongPass_2026!' -C -Q 'SELECT 1'"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ODBC and Qt runtime
+        run: |
+          curl -sSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/packages-microsoft-prod.deb
+          sudo dpkg -i /tmp/packages-microsoft-prod.deb
+          sudo apt-get update -qq
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 libegl1 libopengl0
+          python -m pip install -r requirements.txt pytest
+      - name: Run focused application and real SQL checks
+        env:
+          QT_QPA_PLATFORM: offscreen
+          FAC_TEST_SQL_SERVER: localhost,1433
+          FAC_TEST_SQL_PASSWORD: TestOnly_StrongPass_2026!
+        run: python -m pytest -q
+  windows:
+    needs: sql-and-rules
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build executable and offline models package
+        shell: pwsh
+        run: ./build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceAccessControl-Windows
+          path: dist/FaceAccessControl-Windows.zip
+          retention-days: 14

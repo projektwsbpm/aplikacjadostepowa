@@ -1,0 +1,407 @@
+"""SQL Server persistence and authorization. Every write uses a transaction."""
+import json
+import re
+from contextlib import contextmanager
+import pyodbc
+from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path
+from .rules import HASHER, validate_pin, verify_pin, validate_settings
+
+
+def rows(cursor):
+    columns = [c[0] for c in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def escape_odbc(value):
+    return '{' + str(value).replace('}', '}}') + '}'
+
+
+class Database:
+    def __init__(self, config, password=''):
+        self.config = dict(config)
+        self.password = password
+
+    def connect(self, master=False, autocommit=False):
+        cfg = self.config
+        parts = {'DRIVER': cfg.get('driver', 'ODBC Driver 18 for SQL Server'),
+                 'SERVER': cfg['server'], 'DATABASE': 'master' if master else cfg['database'],
+                 'Encrypt': 'yes', 'TrustServerCertificate': 'yes' if cfg.get('trust_certificate') else 'no'}
+        if cfg.get('integrated', True):
+            parts['Trusted_Connection'] = 'yes'
+        else:
+            parts.update(UID=cfg['username'], PWD=self.password)
+        connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
+                                    timeout=5, autocommit=autocommit)
+        connection.timeout = 10
+        return connection
+
+    @contextmanager
+    def transaction(self):
+        connection = self.connect()
+        try:
+            cursor = connection.cursor()
+            cursor.execute('SET XACT_ABORT ON; IF @@TRANCOUNT=0 BEGIN TRANSACTION')
+            yield cursor
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def read(self, sql, *parameters):
+        with self.transaction() as cur:
+            return rows(cur.execute(sql, *parameters))
+
+    @staticmethod
+    def lock(cur, name):
+        result = cur.execute("DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource=?, "
+                             "@LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000; SELECT @r", name).fetchval()
+        if result < 0:
+            raise RuntimeError('Database operation is busy. Retry shortly.')
+
+    @staticmethod
+    def authorize(cur, operator, permission):
+        found = cur.execute('''SELECT 1 FROM dbo.operators o
+            JOIN dbo.role_permissions rp ON rp.role_id=o.role_id
+            JOIN dbo.permissions p ON p.id=rp.permission_id
+            WHERE o.id=? AND o.is_active=1 AND p.code=?''', operator, permission).fetchone()
+        if not found:
+            raise PermissionError('The selected operator does not have permission: ' + permission)
+
+    @staticmethod
+    def event(cur, kind, details, operator=None, user=None, attempt=None, camera=None, severity='info', recipients=()):
+        eid = cur.execute('''INSERT dbo.system_events(event_type,severity,operator_id,subject_user_id,
+            access_attempt_id,camera_id,details_json) OUTPUT INSERTED.id VALUES (?,?,?,?,?,?,?)''',
+            kind, severity, operator, user, attempt, camera, json.dumps(details, ensure_ascii=False)).fetchval()
+        for recipient in recipients:
+            cur.execute("INSERT dbo.notifications(event_id,recipient_type,channel,status) VALUES (?,?,'diagnostics','simulated')", eid, recipient)
+        return eid
+
+    def test(self):
+        return self.read('SELECT DB_NAME() AS database_name, @@VERSION AS server_version')[0]
+
+    def initialize(self, operator=None, create_database=False):
+        name = self.config['database']
+        if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,127}', name):
+            raise ValueError('Database name must use letters, digits and underscores, starting with a letter.')
+        if create_database:
+            with self.connect(master=True, autocommit=True) as connection:
+                if not connection.execute('SELECT 1 FROM sys.databases WHERE name=?', name).fetchone():
+                    connection.execute('CREATE DATABASE [' + name + ']')
+        with self.transaction() as cur:
+            self.lock(cur, 'FaceAccessControl.Schema')
+            if cur.execute("SELECT OBJECT_ID('dbo.operators','U')").fetchval() is not None:
+                if cur.execute('SELECT COUNT(*) FROM dbo.operators').fetchval():
+                    self.authorize(cur, operator, 'settings.manage')
+            cur.execute(resource_path('sql/001_schema.sql').read_text(encoding='utf-8'))
+            for code, description in PERMISSIONS.items():
+                cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)', code, code, description)
+            builtin = {'Administrator': list(PERMISSIONS), 'Reception': ['users.view','history.view'],
+                       'Service': ['diagnostics.view'], 'Viewer': ['history.view']}
+            for name, codes in builtin.items():
+                role = cur.execute('SELECT id FROM dbo.roles WHERE name=?', name).fetchval()
+                if role is None:
+                    role = cur.execute('INSERT dbo.roles(name,description,is_builtin) OUTPUT INSERTED.id VALUES (?,?,1)', name, 'Built-in demonstration role').fetchval()
+                    for code in codes:
+                        cur.execute('INSERT dbo.role_permissions(role_id,permission_id) SELECT ?,id FROM dbo.permissions WHERE code=?', role, code)
+            if not cur.execute('SELECT COUNT(*) FROM dbo.operators').fetchval():
+                for login, role_name in [('admin','Administrator'),('reception','Reception'),('service','Service'),('viewer','Viewer')]:
+                    cur.execute('INSERT dbo.operators(login,display_name,role_id) SELECT ?,?,id FROM dbo.roles WHERE name=?',login,role_name,role_name)
+            if not cur.execute('SELECT COUNT(*) FROM dbo.settings_revisions').fetchval():
+                self.write_settings(cur, DEFAULT_SETTINGS, None)
+            self.event(cur, 'schema_initialized', {'version': 1}, operator=operator)
+
+    @staticmethod
+    def write_settings(cur, settings, operator):
+        revision = cur.execute('INSERT dbo.settings_revisions(operator_id,settings_json) OUTPUT INSERTED.id VALUES (?,?)', operator, json.dumps(settings)).fetchval()
+        for key, value in settings.items():
+            encoded = json.dumps({'value': value})
+            kind = 'integer' if isinstance(value, int) else 'decimal'
+            cur.execute('''UPDATE dbo.system_settings SET value_json=?,value_type=?,revision_id=?,
+                updated_at=SYSUTCDATETIME(),updated_by=? WHERE setting_key=?;
+                IF @@ROWCOUNT=0 INSERT dbo.system_settings(setting_key,value_json,value_type,revision_id,updated_by) VALUES (?,?,?,?,?)''',
+                encoded, kind, revision, operator, key, key, encoded, kind, revision, operator)
+        return revision
+
+    def settings(self):
+        data = self.read('SELECT TOP(1) id,settings_json FROM dbo.settings_revisions ORDER BY id DESC')
+        if not data:
+            raise RuntimeError('Initialize the database first.')
+        return data[0]['id'], json.loads(data[0]['settings_json'])
+
+    def save_settings(self, operator, settings):
+        validate_settings(settings)
+        with self.transaction() as cur:
+            self.authorize(cur, operator, 'settings.manage')
+            self.lock(cur, 'FaceAccessControl.Settings')
+            old = cur.execute('SELECT TOP(1) settings_json FROM dbo.settings_revisions ORDER BY id DESC').fetchval()
+            revision = self.write_settings(cur, settings, operator)
+            self.event(cur, 'settings_changed', {'before': json.loads(old), 'after': settings, 'revision': revision}, operator)
+
+    def operators(self):
+        return self.read('''SELECT o.id,o.login,o.display_name,r.name AS role_name FROM dbo.operators o
+            JOIN dbo.roles r ON r.id=o.role_id WHERE o.is_active=1 ORDER BY o.id''')
+
+    def permissions(self, operator):
+        return {r['code'] for r in self.read('''SELECT p.code FROM dbo.operators o
+            JOIN dbo.role_permissions rp ON rp.role_id=o.role_id JOIN dbo.permissions p ON p.id=rp.permission_id
+            WHERE o.id=? AND o.is_active=1''', operator)}
+
+    def people(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur, operator, 'users.view')
+            return rows(cur.execute("SELECT id,first_name,last_name,status FROM dbo.users WHERE status<>'deleted' ORDER BY id"))
+
+    def save_person(self, operator, first, last, status='active', user=None, pin=None):
+        if not first.strip() or not last.strip() or status not in ('active','blocked'):
+            raise ValueError('Provide first name, last name and a valid status.')
+        editing = user is not None
+        if pin is not None:
+            validate_pin(pin)
+        with self.transaction() as cur:
+            self.authorize(cur, operator, 'users.edit' if user else 'users.create')
+            self.lock(cur, 'FaceAccessControl.Credentials')
+            if user:
+                cur.execute("UPDATE dbo.users SET first_name=?,last_name=?,status=?,updated_at=SYSUTCDATETIME() WHERE id=? AND status<>'deleted'", first.strip(), last.strip(), status, user)
+                if cur.rowcount != 1:
+                    raise ValueError('Person no longer exists.')
+            else:
+                user = cur.execute('INSERT dbo.users(first_name,last_name,status) OUTPUT INSERTED.id VALUES (?,?,?)', first.strip(), last.strip(), status).fetchval()
+            if pin is not None:
+                if editing:
+                    self.authorize(cur, operator, 'pins.change')
+                self.set_pin_in_transaction(cur, user, pin)
+            self.event(cur, 'person_saved', {'status': status}, operator, user)
+        return user
+
+    @staticmethod
+    def set_pin_in_transaction(cur, user, pin):
+        for row in cur.execute('SELECT user_id,pin_verifier FROM dbo.user_credentials').fetchall():
+            if row[0] != user and verify_pin(row[1], pin):
+                raise ValueError('This PIN is already assigned. Choose another code.')
+        encoded = HASHER.hash(pin)
+        cur.execute('''UPDATE dbo.user_credentials SET pin_verifier=?,changed_at=SYSUTCDATETIME() WHERE user_id=?;
+            IF @@ROWCOUNT=0 INSERT dbo.user_credentials(user_id,pin_verifier) VALUES (?,?)''', encoded,user,user,encoded)
+
+    def change_pin(self, operator, user, pin):
+        validate_pin(pin)
+        with self.transaction() as cur:
+            self.authorize(cur, operator, 'pins.change')
+            self.lock(cur, 'FaceAccessControl.Credentials')
+            if not cur.execute("SELECT 1 FROM dbo.users WHERE id=? AND status<>'deleted'",user).fetchone():
+                raise ValueError('Person no longer exists.')
+            self.set_pin_in_transaction(cur,user,pin)
+            self.event(cur,'pin_changed',{},operator,user)
+
+    def test_pin(self, operator, user, pin):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'pins.test')
+            row=cur.execute('SELECT pin_verifier FROM dbo.user_credentials WHERE user_id=?',user).fetchone()
+            result=bool(row and verify_pin(row[0],pin))
+            self.event(cur,'pin_tested',{'matches':result},operator,user)
+            return result
+
+    def delete_person(self, operator, user):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'users.delete')
+            self.lock(cur,'FaceAccessControl.Credentials')
+            cur.execute('DELETE dbo.user_credentials WHERE user_id=?',user)
+            cur.execute('DELETE dbo.face_templates WHERE user_id=?',user)
+            cur.execute("UPDATE dbo.users SET status='deleted',first_name='Deleted',last_name='Person',deleted_at=SYSUTCDATETIME(),updated_at=SYSUTCDATETIME() WHERE id=?",user)
+            self.event(cur,'person_deleted',{},operator,user)
+
+    def enroll(self, operator, user, model, embedding):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'users.edit')
+            self.lock(cur,'FaceAccessControl.Credentials')
+            if not cur.execute("SELECT 1 FROM dbo.users WHERE id=? AND status<>'deleted'",user).fetchone():
+                raise ValueError('Person no longer exists.')
+            cur.execute('DELETE dbo.face_templates WHERE user_id=? AND model_identifier=?',user,model)
+            cur.execute("INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension) VALUES (?,?,?,'float32-le',?)",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
+            self.event(cur,'face_enrolled',{'model':model},operator,user)
+
+    def templates(self, model):
+        return self.read('''SELECT f.user_id,f.embedding,f.embedding_dimension,u.status FROM dbo.face_templates f
+            JOIN dbo.users u ON u.id=f.user_id WHERE f.model_identifier=? AND u.status<>'deleted' ''',model)
+
+    def roles(self):
+        return self.read('SELECT id,name,is_builtin FROM dbo.roles ORDER BY id')
+
+    def role_codes(self, role):
+        return {x['code'] for x in self.read('SELECT p.code FROM dbo.role_permissions rp JOIN dbo.permissions p ON p.id=rp.permission_id WHERE rp.role_id=?',role)}
+
+    def save_role(self, operator, name, codes, role=None):
+        if not name.strip() or not set(codes)<=set(PERMISSIONS):
+            raise ValueError('Invalid role name or permissions.')
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'roles.manage')
+            self.lock(cur,'FaceAccessControl.Roles')
+            ids={r['code']:r['id'] for r in rows(cur.execute('SELECT id,code FROM dbo.permissions'))}
+            chosen={ids[x] for x in codes}
+            for left,right in cur.execute('SELECT permission_id,conflicting_permission_id FROM dbo.permission_conflicts').fetchall():
+                if left in chosen and right in chosen:
+                    raise ValueError('Selected permissions conflict.')
+            if role:
+                if cur.execute('SELECT is_builtin FROM dbo.roles WHERE id=?',role).fetchval():
+                    raise ValueError('Built-in roles are read-only. Create a custom role.')
+                cur.execute('UPDATE dbo.roles SET name=? WHERE id=?',name.strip(),role)
+                cur.execute('DELETE dbo.role_permissions WHERE role_id=?',role)
+            else:
+                role=cur.execute('INSERT dbo.roles(name) OUTPUT INSERTED.id VALUES (?)',name.strip()).fetchval()
+            for pid in chosen:
+                cur.execute('INSERT dbo.role_permissions VALUES (?,?)',role,pid)
+            self.event(cur,'role_saved',{'role_id':role,'permissions':sorted(codes)},operator)
+
+    def save_operator(self, operator, login, display, role, target=None):
+        if not login.strip() or not display.strip():
+            raise ValueError('Provide login and display name.')
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'operators.manage')
+            self.lock(cur,'FaceAccessControl.Roles')
+            if target:
+                admin_role=cur.execute("SELECT id FROM dbo.roles WHERE name='Administrator' AND is_builtin=1").fetchval()
+                old=cur.execute('SELECT role_id FROM dbo.operators WHERE id=?',target).fetchval()
+                count=cur.execute('SELECT COUNT(*) FROM dbo.operators WHERE role_id=? AND is_active=1',admin_role).fetchval()
+                if old==admin_role and role!=admin_role and count<=1:
+                    raise ValueError('Keep at least one built-in Administrator operator.')
+                cur.execute('UPDATE dbo.operators SET login=?,display_name=?,role_id=?,updated_at=SYSUTCDATETIME() WHERE id=?',login,display,role,target)
+            else:
+                target=cur.execute('INSERT dbo.operators(login,display_name,role_id) OUTPUT INSERTED.id VALUES (?,?,?)',login,display,role).fetchval()
+            self.event(cur,'operator_saved',{'target_id':target,'role_id':role},operator)
+
+    def save_conflict(self, operator, left, right, remove=False):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'roles.manage')
+            self.lock(cur,'FaceAccessControl.Roles')
+            ids=sorted(cur.execute('SELECT id FROM dbo.permissions WHERE code IN (?,?)',left,right).fetchall())
+            if len(ids)!=2:
+                raise ValueError('Choose two different permissions.')
+            l,r=ids[0][0],ids[1][0]
+            if remove:
+                cur.execute('DELETE dbo.permission_conflicts WHERE permission_id=? AND conflicting_permission_id=?',l,r)
+            else:
+                if cur.execute('SELECT rp.role_id FROM dbo.role_permissions rp JOIN dbo.roles r ON r.id=rp.role_id WHERE r.is_builtin=0 AND permission_id IN (?,?) GROUP BY rp.role_id HAVING COUNT(*)=2',l,r).fetchone():
+                    raise ValueError('An existing role contains both permissions. Adjust that role first.')
+                cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permission_conflicts WHERE permission_id=? AND conflicting_permission_id=?) INSERT dbo.permission_conflicts VALUES (?,?,?)',l,r,l,r,'Configured by operator')
+            self.event(cur,'permission_conflict_changed',{'left':left,'right':right,'removed':remove},operator)
+
+    def register_cameras(self, operator, devices):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'settings.manage')
+            self.lock(cur,'FaceAccessControl.Cameras')
+            cur.execute('UPDATE dbo.cameras SET is_enabled=0')
+            output=[]
+            for device in devices:
+                row=cur.execute('SELECT id FROM dbo.cameras WHERE device_identifier=?',device['identifier']).fetchone()
+                if row:
+                    cid=row[0]
+                    cur.execute('UPDATE dbo.cameras SET name=?,is_enabled=1 WHERE id=?',device['name'],cid)
+                else:
+                    cid=cur.execute('INSERT dbo.cameras(name,device_identifier,capture_backend) OUTPUT INSERTED.id VALUES (?,?,?)',device['name'],device['identifier'],'DSHOW').fetchval()
+                output.append(dict(device,id=cid))
+            self.event(cur,'cameras_configured',{'devices':[d['identifier'] for d in devices]},operator)
+            return output
+
+    def history(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'history.view')
+            return rows(cur.execute('''SELECT TOP(500) a.id,a.started_at,u.first_name,u.last_name,a.method,a.decision,a.reason_code
+                FROM dbo.access_attempts a LEFT JOIN dbo.users u ON u.id=a.user_id ORDER BY a.id DESC'''))
+
+    def events(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'diagnostics.view')
+            return rows(cur.execute('''SELECT TOP(500) e.id,e.created_at,e.event_type,e.severity,e.subject_user_id,e.details_json,
+                n.recipient_type,n.status AS notification_status FROM dbo.system_events e
+                LEFT JOIN dbo.notifications n ON n.event_id=e.id ORDER BY e.id DESC,n.id'''))
+
+    def start_attempt(self, method, revision):
+        with self.transaction() as cur:
+            aid=cur.execute("INSERT dbo.access_attempts(method,decision,settings_revision_id) OUTPUT INSERTED.id VALUES (?,'pending',?)",method,revision).fetchval()
+            self.event(cur,'access_started',{'method':method},attempt=aid)
+            return aid
+
+    def finish_attempt(self, aid, decision, observations=()):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.Credentials')
+            current=cur.execute('SELECT decision FROM dbo.access_attempts WITH (UPDLOCK) WHERE id=?',aid).fetchval()
+            if current!='pending':
+                raise ValueError('Attempt is no longer pending.')
+            outcome,reason=decision.outcome,decision.reason
+            if decision.user_id is not None:
+                status=cur.execute('SELECT status FROM dbo.users WHERE id=?',decision.user_id).fetchval()
+                if status!='active':
+                    outcome,reason='denied','person_no_longer_active'
+            for obs in observations:
+                cur.execute('''INSERT dbo.camera_observations(access_attempt_id,camera_id,candidate_user_id,match_score,face_count,result_code)
+                    VALUES (?,?,?,?,?,?)''',aid,obs['camera_id'],obs.get('user_id'),obs.get('cosine'),obs.get('face_count',0),obs['result'])
+            cur.execute('''UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,
+                finished_at=CASE WHEN ?='pending' THEN NULL ELSE SYSUTCDATETIME() END,
+                method=CASE WHEN ?='pending' THEN 'face_pin' ELSE method END WHERE id=?''',outcome,reason,decision.user_id,outcome,outcome,aid)
+            self.event(cur,'access_'+outcome,{'reason':reason},user=decision.user_id,attempt=aid,
+                       severity='warning' if outcome in ('denied','error') else 'info')
+            if reason=='camera_check_pin':
+                self.event(cur,'camera_quality_check_requested',{'reason':'low_match_score'},attempt=aid,recipients=('service','client'),severity='warning')
+            return outcome,reason
+
+    def submit_pin(self, aid, pin, settings):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.Credentials')
+            row=cur.execute('SELECT method,decision,user_id,reason_code FROM dbo.access_attempts WITH (UPDLOCK) WHERE id=?',aid).fetchone()
+            if not row or row[1]!='pending':
+                raise ValueError('Start a new entry attempt.')
+            method,_,expected,prior=row
+            if method not in ('pin','face_pin'):
+                raise ValueError('PIN is not enabled for this attempt.')
+            match=None
+            if re.fullmatch(r'[0-9]{4,8}',pin):
+                credentials=cur.execute('''SELECT c.user_id,c.pin_verifier,u.status FROM dbo.user_credentials c
+                    JOIN dbo.users u ON u.id=c.user_id WHERE u.status<>'deleted' ''').fetchall()
+                for uid,encoded,status in credentials:
+                    if verify_pin(encoded,pin):
+                        match=(uid,status)
+                        break
+            granted=bool(match and match[1]=='active' and (method=='pin' or match[0]==expected))
+            uid=expected if method=='face_pin' else (match[0] if match else None)
+            reason='pin_match' if granted else ('blocked_person' if match and match[1]!='active' else 'invalid_pin')
+            outcome='granted' if granted else 'denied'
+            cur.execute('UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,finished_at=SYSUTCDATETIME() WHERE id=?',outcome,reason,uid,aid)
+            recipients=('administrator',) if granted and prior=='camera_check_pin' else ()
+            self.event(cur,'access_'+outcome,{'reason':reason,'method':method},user=uid,attempt=aid,
+                       severity='info' if granted else 'warning',recipients=recipients)
+            if method=='pin' and not granted:
+                # Count since the last successful PIN-only entry within the configured window.
+                failures=cur.execute('''SELECT COUNT(*) FROM dbo.access_attempts WHERE method='pin' AND decision='denied'
+                    AND finished_at>=DATEADD(second,?,SYSUTCDATETIME()) AND id>
+                    ISNULL((SELECT MAX(id) FROM dbo.access_attempts WHERE method='pin' AND decision='granted'),0)''',-int(settings['pin_failure_window_seconds'])).fetchval()
+                if failures % int(settings['pin_failure_limit'])==0:
+                    self.event(cur,'pin_failure_limit',{'failures':failures},attempt=aid,severity='error',recipients=('security',))
+            return outcome,reason
+
+    def camera_event(self, camera, kind, details, recipients=()):
+        with self.transaction() as cur:
+            self.event(cur,kind,details,camera=camera,severity='warning' if recipients else 'info',recipients=recipients)
+
+    def expire_stale_attempts(self):
+        with self.transaction() as cur:
+            # All configured scan/PIN timeouts are capped at 300 seconds.
+            expired=cur.execute("SELECT id FROM dbo.access_attempts WITH (UPDLOCK) WHERE decision='pending' AND started_at<DATEADD(second,-660,SYSUTCDATETIME())").fetchall()
+            for row in expired:
+                cur.execute("UPDATE dbo.access_attempts SET decision='error',reason_code='interrupted',finished_at=SYSUTCDATETIME() WHERE id=?",row[0])
+                self.event(cur,'access_interrupted',{},attempt=row[0],severity='warning')
+
+    def apply_retention(self,operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'settings.manage')
+            settings=json.loads(cur.execute('SELECT TOP(1) settings_json FROM dbo.settings_revisions ORDER BY id DESC').fetchval())
+            years=int(settings['access_history_retention_years'])
+            self.lock(cur,'FaceAccessControl.Retention')
+            cur.execute('DECLARE @cutoff datetime2=DATEADD(year,?,SYSUTCDATETIME()); SELECT id INTO #old_attempts FROM dbo.access_attempts WHERE finished_at<@cutoff; SELECT e.id INTO #old_events FROM dbo.system_events e WHERE e.access_attempt_id IN (SELECT id FROM #old_attempts) OR (e.access_attempt_id IS NULL AND e.created_at<@cutoff)',-years)
+            count=cur.execute('SELECT COUNT(*) FROM #old_attempts').fetchval()
+            cur.execute('DELETE dbo.notifications WHERE event_id IN (SELECT id FROM #old_events)')
+            cur.execute('DELETE dbo.system_events WHERE id IN (SELECT id FROM #old_events)')
+            cur.execute('DELETE dbo.camera_observations WHERE access_attempt_id IN (SELECT id FROM #old_attempts)')
+            cur.execute('DELETE dbo.access_attempts WHERE id IN (SELECT id FROM #old_attempts)')
+            self.event(cur,'history_retention_applied',{'years':years,'attempts_removed':count},operator)
+            return count

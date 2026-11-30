@@ -1,0 +1,56 @@
+"""Machine-local preferences. Passwords are stored in the OS credential vault."""
+import json
+import os
+import sys
+from pathlib import Path
+
+APP_DIR = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "FaceAccessControl"
+DEFAULT_SETTINGS = {
+    "face_grant_threshold": 80.0,
+    "face_pin_threshold": 60.0,
+    "face_camera_check_threshold": 50.0,
+    "pin_failure_limit": 3,
+    "pin_timeout_seconds": 60.0,
+    "pin_failure_window_seconds": 300,
+    "camera_failure_timeout_seconds": 3.0,
+    "scan_timeout_seconds": 10.0,
+    "message_display_seconds": 8.0,
+    "access_history_retention_years": 5,
+}
+PERMISSIONS = {
+    "users.view": "View people", "users.create": "Add people",
+    "users.edit": "Edit people and enroll faces", "users.delete": "Delete people",
+    "pins.change": "Change PIN", "pins.test": "Test PIN",
+    "history.view": "View entry history", "diagnostics.view": "View diagnostics",
+    "roles.manage": "Manage roles and permission conflicts",
+    "operators.manage": "Manage operator accounts", "settings.manage": "Manage configuration",
+}
+
+def resource_path(relative):
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / relative
+
+def load_config():
+    path = APP_DIR / "config.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def save_config(config):
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    path = APP_DIR / "config.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+def secret_key(config):
+    return f"{config.get('server', '')}/{config.get('database', '')}/{config.get('username', '')}"
+
+def load_password(config):
+    if config.get("integrated", True):
+        return ""
+    import keyring
+    return keyring.get_password("FaceAccessControl", secret_key(config)) or ""
+
+def store_password(config, password):
+    import keyring
+    keyring.set_password("FaceAccessControl", secret_key(config), password)

@@ -2,22 +2,84 @@
 
 A Windows classroom application for two-camera biometric entry control, a unique PIN fallback, and a simulated wall controller. Python, PySide6, OpenCV YuNet/SFace and **Microsoft SQL Server**. There is no SQLite database and no Excel export used as storage.
 
-## Run on Windows
+## Download and install prerequisites
 
-1. Install Python 3.12 x64, Microsoft SQL Server 2019 or later (Express is sufficient), and **Microsoft ODBC Driver 18 for SQL Server x64**. Start the SQL Server instance. The SQL login or Windows account needs access to the target database; initial schema creation requires DDL privileges. Creating a database also requires server-level permission.
-2. In the repository folder:
+For the packaged application, use Windows 11 x64, two cameras available to Windows desktop applications, and a running SQL Server instance. Python, Git, Visual Studio and SSMS are **not required to run the EXE**. Internet access is needed to download the package/installers; the application and bundled models can then run offline against a local SQL Server.
 
-   ```powershell
-   py -3.12 -m venv .venv
-   .\.venv\Scripts\python -m pip install -r requirements.txt
-   .\.venv\Scripts\python download_models.py
-   .\.venv\Scripts\python main.py
-   ```
+| Component | Official download | Required? |
+| --- | --- | --- |
+| SQL Server 2022 Express | [Microsoft installer download page](https://www.microsoft.com/en-us/download/details.aspx?id=108838) | Yes, unless an existing SQL Server instance is available. The integration checks use SQL Server 2022. |
+| Microsoft ODBC Driver 18 for SQL Server | [Microsoft download page — choose Windows x64](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server) | Yes, on every computer running the application. Driver 17 alone is insufficient. |
+| Microsoft Visual C++ v14 Redistributable x64 | [Microsoft x64 installer](https://aka.ms/vc14/vc_redist.x64.exe) · [official instructions](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) | Install if requested by an older ODBC installer or a missing-runtime error. ODBC 18.7 and later include the runtime. |
+| SQL Server Management Studio | [Microsoft SSMS download and installation](https://learn.microsoft.com/en-us/ssms/install/install) | Optional, for inspecting the database or troubleshooting permissions. It does not replace the SQL Server engine. |
+| Python 3.12 x64 | [Official Windows downloads](https://www.python.org/downloads/windows/) | Only for running source code or building the EXE. |
 
-3. Open **Diagnostics / configuration**. Set server/instance (for example `.\SQLEXPRESS`), database and authentication. For a local self-signed SQL certificate, explicitly select **Trust server certificate**. With a properly trusted server certificate leave it unchecked. Select **Create database if missing** only if needed; click **Initialize database**. Repeated initialization preserves existing data. **Connect / test** opens an already initialized database.
-4. Click **Detect cameras**, select two different devices and **Start selected cameras**. Both should become `online`. Load the local ONNX models. Camera access must be enabled in Windows privacy settings.
-5. Choose the Administrator demonstration account. Add a person with a unique PIN. Select the person, click **Enroll face**, and look at the selected camera while saving. There must be exactly one face in the frame.
-6. Open **Controller** and press the scan button. One camera can see the person while the other sees an empty scene. The controller does not display camera footage, a person's name, or their similarity score.
+Download links verified on 30 November 2026. The current SQL Server 2022 Express Download Center page uses ID **108838**; older links using ID 104781 may no longer work.
+
+## Set up SQL Server Express on the laptop
+
+1. Run the SQL Server 2022 Express installer with installation privileges. Install the **Database Engine** (Express), not only management tools or LocalDB. A basic installation is sufficient; for a custom installation select **Database Engine Services**.
+2. Record the instance name shown by setup. This guide uses the named instance `SQLEXPRESS`, reached locally as `.\SQLEXPRESS`. If setup uses another name, enter that name in the application. An unnamed default instance can be reached as `localhost`.
+3. Use **Windows authentication** for the simplest local setup. Ensure the Windows account that will initialize the application database is a SQL Server administrator; in custom setup use **Add Current User** on the database engine configuration page. Windows administrator status alone does not automatically grant SQL Server permissions.
+4. Open Windows **Services** and check that **SQL Server (SQLEXPRESS)** is running. Use automatic startup for normal laptop use. Use the actual instance name if different.
+5. Install **ODBC Driver 18 x64**. No ODBC DSN needs to be created: the application builds the connection directly.
+
+For the same-laptop setup, you do not need to open an inbound firewall port just to follow these instructions. For a SQL Server on another computer, its administrator must configure TCP/IP, the actual listening port and firewall access; use `SERVER,PORT` in the application. Do not assume every named instance listens on port 1433.
+
+SQL authentication is optional. It requires mixed authentication mode on the SQL Server and a separately configured SQL login. In the application clear **Windows integrated authentication** and enter that login and password. The demonstration operator selector is independent of this SQL connection identity.
+
+## First launch of the Windows package
+
+1. Open [GitHub Actions](https://github.com/projektwsbpm/aplikacjadostepowa/actions) and choose a **successful** run of **Validate and build Windows**. Download **FaceAccessControl-Windows** from **Artifacts** (GitHub sign-in may be needed). Artifacts are retained for 14 days; if none is available, the repository owner can run the workflow again with **Run workflow**.
+2. Extract the downloaded artifact ZIP. Then extract the application ZIP inside it to a permanent folder, for example `C:\Apps\FaceAccessControl`. Do not start the application from inside the ZIP.
+3. Keep `FaceAccessControl.exe` and the `models` folder together. The folder must contain `face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx` and the model license notices. The packaged version already includes the models; no Python/model-download command is needed.
+4. Start `FaceAccessControl.exe` and open **3 · Diagnostics / configuration**.
+5. Set **Server / instance** to your actual instance (for example `.\SQLEXPRESS`) and **Database** to `FaceAccessControl`. A custom database name is allowed: start with a letter and use letters, digits or underscores (up to 128 characters).
+6. Select **Windows integrated authentication**. For a local SQL instance using a self-signed certificate, explicitly select **Trust server certificate (local classroom setup)**. Leave it clear when the server certificate is properly trusted. This option keeps encryption enabled but bypasses certificate verification for that connection.
+7. For a new database select **Create database if missing** and click **Initialize database**. The SQL identity must be allowed to create a database and its tables. The application creates the schema, default settings, roles and demonstration accounts; no manual execution of the SQL script is needed.
+8. Confirm **Connected: FaceAccessControl** appears at the top. On later launches use **Connect / test**. Repeated initialization preserves existing data; when returning to an already initialized database, connect first and select Administrator before initializing again.
+9. Configure cameras, load models and enroll a person as described below.
+
+The Polish user manual with editable screenshot placeholders is available as [Instrukcja uzytkownika DOCX](docs/Face_Access_Control_Instrukcja_Uzytkownika.docx).
+
+## Cameras and the first person
+
+1. Connect both cameras. In Windows **Settings → Privacy & security → Camera**, allow camera access and access for desktop applications. Close other applications that may hold the cameras, such as Teams, a browser camera preview or the Camera app.
+2. Select the **Administrator** demonstration operator. In the third tab click **Detect cameras**, choose two different entries for **Camera A** and **Camera B**, then **Start selected cameras**. Both should report `online`.
+3. Check the two local ONNX paths and click **Load / validate models**. If the application folder was moved, use **Browse** to point to the models in the new folder.
+4. In **2 · Management**, click **Add person**, enter first name, last name, Active status and a unique PIN of 4–8 digits. Simple codes such as `1234` and `0000` are rejected.
+5. Select that person and click **Enroll face**. Choose a working camera, look at it with exactly one face visible, then save. The application needs one enrollment for the current SFace model; both cameras can subsequently recognize that person.
+6. Open **1 · Controller** and press **Rozpocznij skanowanie**. The controller does not display live footage, a name or the match index. It shows the decision and enables the PIN keypad only for the permitted scenarios.
+
+On each application restart connect to the database, detect/select/start the cameras and load the models. Saved people and face templates remain in SQL; the model engine also loads automatically when first needed. Both cameras must have worked in the current session before their joint failure enables PIN-only access.
+
+## Common startup problems
+
+| Symptom | What to check |
+| --- | --- |
+| ODBC driver missing / data source not found | Install Microsoft ODBC Driver **18 x64**. Driver 17 or an x86-only installation is not sufficient for this package. |
+| Server not found / timeout | Check the SQL service, actual instance name and server address. For remote SQL check TCP/IP, port and firewall with the administrator. |
+| Login failed / CREATE DATABASE denied | Use the intended Windows/SQL identity. Have a SQL administrator grant the setup permissions or prepare the database. |
+| Certificate chain is not trusted | For the local classroom instance use the explicit Trust server certificate option; otherwise install/use a properly trusted SQL certificate. |
+| Invalid object name / tables missing | Initialize the selected database using an authorized SQL identity. Verify that the configured database name is the intended one. |
+| Cameras are absent or unverified | Check USB connections and Windows camera permission, close competing camera applications, then detect and select two devices again. Unverified startup failures do not enable PIN-only access. |
+| Model missing / cannot load model | Extract the full package, retain the models folder, and correct both ONNX paths using Browse. |
+| No enrolled faces | Add a person and enroll their face. A changed recognition model requires enrollment for that model. |
+| Missing DLL / Visual C++ runtime error | Install or repair the official Visual C++ v14 Redistributable x64 linked above. |
+| SQL unavailable during use | Access is blocked, including PIN-only access. Restore SQL connectivity, then retry. |
+
+## Run from source instead
+
+Only use this route when developing or when you do not use the packaged EXE. Install Python 3.12 x64 in addition to SQL Server and ODBC, open PowerShell in the repository folder, and run:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python download_models.py
+.\.venv\Scripts\python main.py
+```
+
+Then follow the same database, camera and enrollment steps above.
 
 SQL passwords are kept in memory by default. The optional remember checkbox uses Windows Credential Manager. Preferences and rotating diagnostic logs are stored in `%LOCALAPPDATA%\FaceAccessControl`. PINs and face images are never written to those files. A template embedding, not a source image, is saved in SQL Server.
 

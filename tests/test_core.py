@@ -246,3 +246,102 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
             Database.validate_embedding('test',invalid)
     dialog.close();parent.close()
     globals()['_qt_app']=app
+
+
+def test_pin_keyboard_after_async_refresh(tmp_path,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C,QtTest
+    from accesscontrol import gui
+    monkeypatch.setattr(gui,'APP_DIR',tmp_path)
+    monkeypatch.setattr(gui,'load_config',lambda:{})
+    app=W.QApplication.instance() or W.QApplication([])
+    window=gui.MainWindow()
+    window.timer.stop()
+    service=AccessService(DBStub(),{})
+    service.pending={'expires':time.monotonic()+60}
+    window.service=service
+    window.db=DBStub()
+    window.show();window.tabs.setCurrentIndex(0);window.activateWindow()
+    monkeypatch.setattr(window,'refresh',lambda:None)
+    window.busy=True;window.apply_permissions()
+    window.busy=False
+    window.show_result(dict(outcome='pending',reason='face_pin'))
+    window.apply_permissions();app.processEvents()
+    assert window.pin_input.hasFocus()
+    QtTest.QTest.keyClicks(window.pin_input,'593')
+    QtTest.QTest.keyClick(window.pin_input,C.Qt.Key_7,C.Qt.KeypadModifier)
+    assert window.pin_input.text()=='5937'
+    QtTest.QTest.keyClick(window.pin_input,C.Qt.Key_Backspace)
+    assert window.pin_input.text()=='593'
+    key=next(b for b in window.pin_panel.findChildren(W.QPushButton) if b.text()=='7')
+    QtTest.QTest.mouseClick(key,C.Qt.LeftButton)
+    assert window.pin_input.hasFocus() and window.pin_input.text()=='5937'
+    submitted=[]
+    monkeypatch.setattr(window,'run',lambda work,done:submitted.append(window.pin_input.text()) or work())
+    service.submit_pin=lambda pin:submitted.append(pin)
+    QtTest.QTest.keyClick(window.pin_input,C.Qt.Key_Return)
+    assert submitted[-1]=='5937'
+    service.pending=None
+    window.close();window.deleteLater()
+    C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
+    globals()['_qt_app']=app
+
+
+def test_camera_black_frames_and_retry_messages(tmp_path,monkeypatch):
+    import numpy as np
+    import threading
+    from accesscontrol.cameras import Camera,is_nearly_black
+    from accesscontrol import gui
+    from PySide6 import QtWidgets as W,QtCore as C
+    assert is_nearly_black(np.zeros((80,120,3),dtype=np.uint8))
+    assert not is_nearly_black(np.full((80,120,3),80,dtype=np.uint8))
+    camera=Camera.__new__(Camera)
+    camera._lock=threading.Lock();camera.last_frame=time.monotonic()
+    camera.frame=np.zeros((80,120,3),dtype=np.uint8)
+    camera.ever_online=True;camera.error='';camera.device={'id':1,'name':'Test'}
+    camera.image_issue='dark'
+    assert camera.snapshot()['state']=='obscured'
+    assert camera.snapshot()['frame'] is None
+    service=AccessService(DBStub(),{})
+    service.cameras=[camera,camera]
+    assert not service.pin_only(DEFAULT_SETTINGS)
+    camera.image_issue=None;camera.frame[:]=80
+    assert camera.snapshot()['frame'] is not None
+    camera.last_frame=time.monotonic()-10
+    assert camera.snapshot()['state']=='unavailable'
+    assert service.pin_only(DEFAULT_SETTINGS)
+    monkeypatch.setattr(gui,'APP_DIR',tmp_path)
+    monkeypatch.setattr(gui,'load_config',lambda:{})
+    app=W.QApplication.instance() or W.QApplication([])
+    window=gui.MainWindow()
+    for reason,phrase in [('camera_unavailable','Kamera niedostępna'),('camera_image_blocked','zasłonięta'),('no_usable_face','Nie wykryto twarzy'),('multiple_faces','więcej niż jedną')]:
+        window.show_result(dict(outcome='retry',reason=reason))
+        assert phrase in window.screen.text()
+    window.close();window.deleteLater()
+    C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
+    globals()['_qt_app']=app
+
+
+def test_saved_cameras_restart_by_identity(tmp_path,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C
+    from accesscontrol import gui
+    app=W.QApplication.instance() or W.QApplication([])
+    monkeypatch.setattr(gui,'APP_DIR',tmp_path)
+    monkeypatch.setattr(gui,'load_config',lambda:{})
+    window=gui.MainWindow();window.timer.stop()
+    window.service=AccessService(DBStub(),{})
+    window.permissions={'settings.manage'}
+    saved={'id':1,'identifier':'wanted','name':'Saved camera','index':0}
+    window.config={'cameras':[saved],'single_camera_test':True}
+    monkeypatch.setattr(window,'run',lambda work,done:done(work()))
+    starts=[]
+    monkeypatch.setattr(window,'start_cameras',lambda:starts.append(window.camera_a.currentData()))
+    monkeypatch.setattr(gui,'detect_devices',lambda:[dict(saved,index=2)])
+    window.restore_saved_cameras()
+    assert starts==['wanted'] and window.single_camera.isChecked()
+    starts.clear()
+    monkeypatch.setattr(gui,'detect_devices',lambda:[dict(saved,identifier='other')])
+    window.restore_saved_cameras()
+    assert not starts
+    window.close();window.deleteLater()
+    C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
+    globals()['_qt_app']=app

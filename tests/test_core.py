@@ -94,10 +94,42 @@ def test_gui_bootstrap_and_role_visibility(tmp_path,monkeypatch):
     monkeypatch.setattr(gui,'load_config',lambda:{})
     app=QApplication.instance() or QApplication([])
     window=gui.MainWindow()
-    assert window.tabs.count()==3
+    assert [window.tabs.tabText(i) for i in range(4)]==[
+        '1 · Kontroler','2 · Zarządzanie','3 · Konfiguracja','4 · Diagnostyka']
+    assert window.terminal.parentWidget() is window.diagnostics
+    from PySide6 import QtCore as C, QtGui as G
+    window.show()
+    app.processEvents()
+    field=next(iter(window.setting_fields.values()))
+    field.setEnabled(True)
+    window.settings_group.setEnabled(True)
+    field.setFocus()
+    before=field.value()
+    wheel=G.QWheelEvent(C.QPointF(5,5),C.QPointF(field.mapToGlobal(C.QPoint(5,5))),
+        C.QPoint(),C.QPoint(0,-120),C.Qt.NoButton,C.Qt.NoModifier,C.Qt.NoScrollPhase,False)
+    app.sendEvent(field,wheel)
+    assert field.value()==before
+    field.stepUp()
+    assert field.value()>before
+    window.camera_a.addItems(['A','B'])
+    window.camera_a.setFocus()
+    before=window.camera_a.currentIndex()
+    app.sendEvent(window.camera_a,G.QWheelEvent(C.QPointF(5,5),C.QPointF(5,5),
+        C.QPoint(),C.QPoint(0,-120),C.Qt.NoButton,C.Qt.NoModifier,C.Qt.NoScrollPhase,False))
+    assert window.camera_a.currentIndex()==before
+    window.single_camera.setChecked(True)
+    assert not window.camera_b.isEnabled()
+    window.single_camera.setChecked(False)
+    assert window.camera_b.isEnabled()
     assert not window.scan_button.isEnabled()
     assert window.config_group.isEnabled()
     window.db=DBStub()
+    window.permissions={'diagnostics.view'}
+    window.apply_permissions()
+    assert window.tabs.isTabEnabled(3) and not window.tabs.isTabEnabled(2)
+    window.permissions={'settings.manage'}
+    window.apply_permissions()
+    assert window.tabs.isTabEnabled(2) and not window.tabs.isTabEnabled(3)
     window.permissions={'history.view'}
     window.apply_permissions()
     assert not window.tabs.isTabEnabled(2)
@@ -112,3 +144,28 @@ def test_gui_bootstrap_and_role_visibility(tmp_path,monkeypatch):
     app.processEvents()
     # Keep QApplication alive until interpreter teardown.
     globals()["_qt_app"]=app
+
+
+def test_single_camera_mode_is_explicit_and_does_not_enable_pin_fallback():
+    import numpy as np
+    class TestCamera:
+        def snapshot(self,_):
+            return dict(state='online',frame=np.zeros((2,2,3)),device={'id':1})
+    class Engine:
+        identifier='test'
+        def observe(self,*args):
+            return dict(face(95),camera_id=1)
+    db=DBStub()
+    db.templates=lambda _: [object()]
+    service=AccessService(db,{})
+    service.cameras=[TestCamera()]
+    service.engine=Engine()
+    with pytest.raises(ValueError):
+        service.scan()
+    service.config={'single_camera_test':True}
+    assert service.scan()['outcome']=='granted'
+    service.cameras=[CameraStub('unavailable')]
+    assert not service.pin_only(DEFAULT_SETTINGS)
+    service.config={}
+    with pytest.raises(ValueError):
+        service.scan()

@@ -210,6 +210,13 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     parent.log=lambda text,kind:messages.append(text)
     dialog=EnrollmentDialog(parent,service)
     dialog.timer.stop()
+    assert dialog.preview_timer.interval()==33
+    dialog.inflight=True
+    dialog.refresh_preview()
+    assert dialog.inflight and not dialog.preview.pixmap().isNull()
+    first_stamp=dialog.last_preview_timestamp
+    dialog.refresh_preview()
+    assert dialog.last_preview_timestamp!=first_stamp
     for count in (0,2):
         service.engine.count=count
         sample=service.enrollment_sample(1)
@@ -227,6 +234,7 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     dialog.first.setText('Test');dialog.last.setText('Person');dialog.pin.setText('5937')
     dialog.accept()
     assert dialog.result()==QDialog.Accepted
+    assert not dialog.preview_timer.isActive() and not dialog.timer.isActive()
     assert messages and not any('5937' in m for m in messages)
     assert np.array_equal(dialog.captured[1],[1,0])
     dialog.reset_capture()

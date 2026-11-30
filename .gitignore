@@ -1,0 +1,15 @@
+__pycache__/
+.pytest_cache/
+.venv/
+build/
+dist/
+*.spec
+*.log
+*.onnx
+*.sqlite*
+.env
+config.json
+
+models/
+*.download
+core

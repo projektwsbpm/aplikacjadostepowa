@@ -1,0 +1,7 @@
+PySide6==6.8.3
+opencv-python-headless==4.11.0.86
+numpy==2.2.6
+pyodbc==5.2.0
+argon2-cffi==23.1.0
+keyring==25.6.0
+pygrabber==0.2; sys_platform == 'win32'

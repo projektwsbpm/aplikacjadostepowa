@@ -53,6 +53,12 @@ def test_sql_end_to_end():
         assert len(db.history(admin))==5
         db.expire_stale_attempts()
         assert db.apply_retention(admin)==0
+        old_attempt=db.start_attempt('pin',revision)
+        db.submit_pin(old_attempt,'5555',settings)
+        with db.transaction() as cur:
+            cur.execute('UPDATE dbo.access_attempts SET started_at=DATEADD(year,-6,SYSUTCDATETIME()),finished_at=DATEADD(year,-6,SYSUTCDATETIME()) WHERE id=?',old_attempt)
+        assert db.apply_retention(admin)==1
+        assert len(db.history(admin))==5
         assert db.read('SELECT first_name FROM dbo.users WHERE id=?',person)[0]['first_name']=='Deleted'
     finally:
         # This test creates only the uniquely named disposable database above.

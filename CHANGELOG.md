@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2
+
+- Automatically connect to the saved SQL endpoint at startup using Windows authentication or a stored SQL password.
+
+- Live face enrollment preview with detected-face rectangles and explicit capture.
+- New people require a captured face and PIN; all three records commit atomically.
+- Enrollment diagnostics distinguish missing/stale frames, zero faces and multiple faces,
+  and include camera identity, image dimensions, frame age, brightness and image detail.
+- Existing people can re-enroll through the same preview; cancelling does not write data.
+
 ## 1.0.1
 
 - Polish interface, setting descriptions, validation messages and diagnostic labels.

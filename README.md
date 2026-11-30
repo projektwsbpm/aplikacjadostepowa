@@ -1,4 +1,4 @@
-# Face Access Control — 1.0.1
+# Face Access Control — 1.0.2
 
 A Windows classroom application for two-camera biometric entry control, a unique PIN fallback, and a simulated wall controller. Python, PySide6, OpenCV YuNet/SFace and **Microsoft SQL Server**. There is no SQLite database and no Excel export used as storage.
 
@@ -37,7 +37,7 @@ SQL authentication is optional. It requires mixed authentication mode on the SQL
 5. Set **Serwer / instancja** to your actual instance (for example `.\SQLEXPRESS`) and **Baza danych** to `FaceAccessControl`. A custom database name is allowed: start with a letter and use letters, digits or underscores (up to 128 characters).
 6. Select **Uwierzytelnianie Windows**. For a local SQL instance using a self-signed certificate, explicitly select **Ufaj certyfikatowi serwera (lokalne środowisko szkolne)**. Leave it clear when the server certificate is properly trusted. This option keeps encryption enabled but bypasses certificate verification for that connection.
 7. For a new database select **Create database if missing** and click **Inicjalizuj bazę**. The SQL identity must be allowed to create a database and its tables. The application creates the schema, default settings, roles and demonstration accounts; no manual execution of the SQL script is needed.
-8. Confirm **Connected: FaceAccessControl** appears at the top. On later launches use **Połącz / sprawdź**. Repeated initialization preserves existing data; when returning to an already initialized database, connect first and select Administrator before initializing again.
+8. Confirm **Connected: FaceAccessControl** appears at the top. On later launches the application connects automatically to the saved database using Windows authentication or a saved SQL password; **Połącz / sprawdź** remains available for manual retries. Repeated initialization preserves existing data; when returning to an already initialized database, connect first and select Administrator before initializing again.
 9. Configure cameras, load models and enroll a person as described below.
 
 The Polish user manual with editable screenshot placeholders is available as [Instrukcja uzytkownika DOCX](docs/Face_Access_Control_Instrukcja_Uzytkownika.docx).
@@ -47,11 +47,11 @@ The Polish user manual with editable screenshot placeholders is available as [In
 1. Connect both cameras. In Windows **Settings → Privacy & security → Camera**, allow camera access and access for desktop applications. Close other applications that may hold the cameras, such as Teams, a browser camera preview or the Camera app.
 2. Select the **Administrator** demonstration operator. In the third tab click **Wykryj kamery**, choose two different entries for **Kamera A** and **Kamera B**, then **Uruchom wybrane kamery**. Both should report `online`.
 3. Check the two local ONNX paths and click **Wczytaj / sprawdź modele**. If the application folder was moved, use **Przeglądaj** to point to the models in the new folder.
-4. In **2 · Zarządzanie**, click **Dodaj osobę**, enter first name, last name, Active status and a unique PIN of 4–8 digits. Simple codes such as `1234` and `0000` are rejected.
-5. Select that person and click **Zarejestruj twarz**. Choose a working camera, look at it with exactly one face visible, then save. The application needs one enrollment for the current SFace model; both cameras can subsequently recognize that person.
+4. In **2 · Zarządzanie**, click **Dodaj osobę**. Enter first name, last name and a unique PIN of 4–8 digits. The same form shows a live camera preview. Keep exactly one face inside the frame and click **Dodaj twarz** once detection succeeds. **Zapisz osobę** stays disabled until a face has been captured. The person, PIN and face template are committed together; cancellation or SQL failure creates no partial person.
+5. To replace the face of an existing person, select them and click **Zarejestruj twarz**. Use the same live preview and explicit capture, then **Zapisz twarz**. Enrollment uses a current camera frame; no photograph is saved. Recognition by both cameras uses the saved template.
 6. Open **1 · Kontroler** and press **Rozpocznij skanowanie**. The controller does not display live footage, a name or the match index. It shows the decision and enables the PIN keypad only for the permitted scenarios.
 
-On each application restart connect to the database, detect/select/start the cameras and load the models. Saved people and face templates remain in SQL; the model engine also loads automatically when first needed. Both cameras must have worked in the current session before their joint failure enables PIN-only access.
+On each restart the application automatically connects to the saved database (SQL passwords must be remembered in Windows Credential Manager); then detect/select/start the cameras and load the models. Saved people and face templates remain in SQL; the model engine also loads automatically when first needed. Both cameras must have worked in the current session before their joint failure enables PIN-only access.
 
 ## Common startup problems
 
@@ -160,3 +160,18 @@ this mode. Uncheck and restart the selected cameras to return to the normal two-
 mode. The same face thresholds and PIN checks apply. Failure of the only test camera
 does **not** activate PIN-only fallback; that scenario still requires two previously
 verified cameras to fail. Checkbox changes take effect only when cameras are restarted.
+
+## Enrollment diagnostics (1.0.2)
+
+The registration form continuously reports zero, one or multiple detected faces and shows
+rectangles around detections. Only a fresh frame containing exactly one face can be captured.
+A captured template enables saving; changing the selected camera discards that capture.
+Inspect **4 · Diagnostyka** for the camera name, camera state, resolution, frame age,
+face count, brightness (0–255), image-detail indicator, and explicit rejection reason.
+Unchanged failures are logged at most every five seconds; changes are logged immediately.
+Brightness and image detail are diagnostic hints, not an automatic block on enrollment.
+Images, embeddings and PINs are not written to logs. The live preview is only in enrollment;
+the wall controller remains a neutral message display.
+
+Existing incomplete records from older versions are not deleted automatically. Select one
+and use **Zarejestruj twarz** to complete its enrollment.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Render live enrollment preview independently at a target of 30 FPS; face analysis stays at up to four passes per second.
+- Request 30 FPS from the camera and remove the extra 35 ms capture delay.
+- Discard stale preview frames and old detection overlays; stop both timers when enrollment closes.
+
 ## 1.0.2
 
 - Automatically connect to the saved SQL endpoint at startup using Windows authentication or a stored SQL password.

@@ -1,4 +1,4 @@
-# Face Access Control — 1.0.2
+# Face Access Control — 1.0.3
 
 A Windows classroom application for two-camera biometric entry control, a unique PIN fallback, and a simulated wall controller. Python, PySide6, OpenCV YuNet/SFace and **Microsoft SQL Server**. There is no SQLite database and no Excel export used as storage.
 
@@ -175,3 +175,11 @@ the wall controller remains a neutral message display.
 
 Existing incomplete records from older versions are not deleted automatically. Select one
 and use **Zarejestruj twarz** to complete its enrollment.
+
+### Preview performance (1.0.3)
+
+Enrollment preview uses an independent 33 ms timer (approximately 30 FPS), while face
+analysis runs at most four times per second on a worker thread. A slow detector no
+longer holds back the live image. The capture driver is asked for 30 FPS; actual
+camera FPS still depends on hardware and lighting. Existing access rules and face
+capture validation are unchanged.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.4
+
+- Restore PIN keyboard focus after asynchronous refresh; number row/numpad, Enter and Backspace work without refocusing.
+- Separate camera failures, nearly black images, missing faces and multiple-face results.
+- Confirm black-image warnings after two seconds; obscured cameras never enable PIN-only fallback.
+- Correct enrollment preview orientation without changing recognition frames or stored templates.
+- Automatically restart saved camera selections after SQL connection, checking current device identities first.
+
 ## 1.0.3
 
 - Render live enrollment preview independently at a target of 30 FPS; face analysis stays at up to four passes per second.

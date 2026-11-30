@@ -1,4 +1,4 @@
-# Face Access Control — 1.0.3
+# Face Access Control — 1.0.4
 
 A Windows classroom application for two-camera biometric entry control, a unique PIN fallback, and a simulated wall controller. Python, PySide6, OpenCV YuNet/SFace and **Microsoft SQL Server**. There is no SQLite database and no Excel export used as storage.
 
@@ -183,3 +183,22 @@ analysis runs at most four times per second on a worker thread. A slow detector 
 longer holds back the live image. The capture driver is asked for 30 FPS; actual
 camera FPS still depends on hardware and lighting. Existing access rules and face
 capture validation are unchanged.
+
+## Camera health and physical PIN keyboard (1.0.4)
+
+The PIN field regains focus after asynchronous processing/refresh. Use the number row
+or numpad (Num Lock on), Enter to submit, and Backspace to erase. Onscreen keypad clicks
+keep keyboard focus in the PIN field. Input is disabled only while an operation runs.
+
+Missing/stale frames, no face and multiple faces have separate messages. Nearly black
+frames are withheld from recognition immediately; a sustained two-second condition is
+reported as possibly disabled/covered/too dark. This is an image-quality heuristic,
+not proof that the hardware is switched off. Normal frames restore recognition automatically.
+Obscuring a camera does not trigger PIN-only access, including in single-camera test mode.
+
+After connecting to SQL, saved camera selections start automatically if the selected
+operator has configuration permission. Current device identifiers are checked before
+starting; missing devices are reported and never silently replaced. The saved single-camera
+test selection is restored too. Initial configuration still requires selecting and starting
+the camera(s) once. Enrollment preview is horizontally corrected only for display;
+recognition and saved face templates use the original camera frames.

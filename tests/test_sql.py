@@ -19,11 +19,16 @@ def test_sql_end_to_end():
         db.initialize(create_database=True)
         admin=db.operators()[0]['id']
         db.initialize(admin)  # Repeated initialization retains data and settings.
-        person=db.save_person(admin,'Test','Person',pin='5937')
         with pytest.raises(ValueError):
-            db.save_person(admin,'Duplicate','PIN',pin='5937')
+            db.save_person(admin,'No','Face',pin='5937')
+        assert not db.people(admin)
+        template=np.array([1,0],dtype=np.float32)
+        person=db.save_person(admin,'Test','Person',pin='5937',model='test-model',embedding=template)
+        assert len(db.templates('test-model'))==1
+        with pytest.raises(ValueError):
+            db.save_person(admin,'Duplicate','PIN',pin='5937',model='test-model',embedding=template)
         assert len(db.people(admin))==1
-        db.enroll(admin,person,'test-model',np.array([1,0],dtype=np.float32))
+        db.enroll(admin,person,'test-model',template)
         assert len(db.templates('test-model'))==1
         revision,settings=db.settings()
         aid=db.start_attempt('face',revision)

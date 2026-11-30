@@ -137,6 +137,20 @@ def test_gui_bootstrap_and_role_visibility(tmp_path,monkeypatch):
     assert all(not button.isEnabled() for button in window.actions)
     window.log('<script>not HTML</script>','error')
     assert '<script>not HTML</script>' in window.terminal.toPlainText()
+    calls=[]
+    window.db=None
+    monkeypatch.setattr(window,'connect_db',lambda:calls.append('connect'))
+    window.config=dict(server='server',database='database',integrated=True)
+    window.auto_connect()
+    assert calls==['connect']
+    calls.clear()
+    window.config['integrated']=False
+    window.password.clear()
+    window.auto_connect()
+    assert not calls
+    window.password.setText('stored-secret')
+    window.auto_connect()
+    assert calls==['connect']
     window.close()
     window.deleteLater()
     from PySide6.QtCore import QCoreApplication, QEvent
@@ -169,3 +183,58 @@ def test_single_camera_mode_is_explicit_and_does_not_enable_pin_fallback():
     service.config={}
     with pytest.raises(ValueError):
         service.scan()
+
+
+def test_enrollment_diagnostics_and_save_gate(monkeypatch):
+    import numpy as np
+    from PySide6.QtWidgets import QApplication,QWidget,QDialog
+    from accesscontrol.enrollment import EnrollmentDialog
+    from accesscontrol.database import Database
+    app=QApplication.instance() or QApplication([])
+    frame=np.zeros((80,120,3),dtype=np.uint8)
+    class Camera:
+        device={'id':1,'name':'Test camera'}
+        def snapshot(self):
+            return dict(frame=frame,state='online',timestamp=time.monotonic(),device=self.device,error='')
+    class Engine:
+        identifier='test-model'
+        count=0
+        def extract_details(self,frame):
+            return self.count,(np.array([1,0],dtype=np.float32) if self.count==1 else None),[]
+    service=AccessService(DBStub(),{})
+    service.cameras=[Camera()]
+    service.engine=Engine()
+    monkeypatch.setattr(EnrollmentDialog,'request_sample',lambda self:None)
+    parent=QWidget()
+    messages=[]
+    parent.log=lambda text,kind:messages.append(text)
+    dialog=EnrollmentDialog(parent,service)
+    dialog.timer.stop()
+    for count in (0,2):
+        service.engine.count=count
+        sample=service.enrollment_sample(1)
+        assert f'liczba twarzy: {count}' in sample['diagnostic']
+        assert '120 × 80' in sample['diagnostic']
+        dialog.show_sample(sample)
+        assert not dialog.capture.isEnabled() and not dialog.save.isEnabled()
+        dialog.accept()
+        assert dialog.result()!=QDialog.Accepted
+    service.engine.count=1
+    dialog.show_sample(service.enrollment_sample(1))
+    assert dialog.capture.isEnabled() and not dialog.save.isEnabled()
+    dialog.capture_face()
+    assert dialog.save.isEnabled()
+    dialog.first.setText('Test');dialog.last.setText('Person');dialog.pin.setText('5937')
+    dialog.accept()
+    assert dialog.result()==QDialog.Accepted
+    assert messages and not any('5937' in m for m in messages)
+    assert np.array_equal(dialog.captured[1],[1,0])
+    dialog.reset_capture()
+    assert dialog.captured is None and not dialog.save.isEnabled()
+    with pytest.raises(ValueError):
+        Database({}).save_person(1,'No','Face',pin='5937')
+    for invalid in (None,np.array([float('nan')]),np.array([0,0])):
+        with pytest.raises(ValueError):
+            Database.validate_embedding('test',invalid)
+    dialog.close();parent.close()
+    globals()['_qt_app']=app

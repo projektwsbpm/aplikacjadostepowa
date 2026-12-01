@@ -372,8 +372,10 @@ def test_antispoof_blocks_photo_uncertainty_and_repeated_frames():
     assert not gate.update(observation,1.0)
     assert not gate.update(observation,1.0)
     assert not gate.update(observation,1.2)
-    assert gate.update(observation,1.4)
-    assert not gate.update(dict(observation,user_id=2),1.6)
+    assert not gate.update(observation,1.4)
+    assert not gate.update(observation,1.6)
+    assert gate.update(observation,1.8)
+    assert not gate.update(dict(observation,user_id=2),2.0)
     class Camera:
         def snapshot(self,_):
             return dict(state='online',frame=np.zeros((80,80,3),dtype=np.uint8),device={'id':1},timestamp=time.monotonic())
@@ -386,7 +388,7 @@ def test_antispoof_blocks_photo_uncertainty_and_repeated_frames():
         def evaluate(self,*args):
             return dict(state=self.state)
     db=DBStub()
-    db.settings=lambda:(1,dict(DEFAULT_SETTINGS,scan_timeout_seconds=0.5))
+    db.settings=lambda:(1,dict(DEFAULT_SETTINGS,scan_timeout_seconds=1.5))
     db.templates=lambda _:[object()]
     service=AccessService(db,{'single_camera_test':True})
     service.cameras=[Camera()]
@@ -399,6 +401,14 @@ def test_antispoof_blocks_photo_uncertainty_and_repeated_frames():
     assert service.pending is None
     service.antispoof.state='live'
     assert service.scan()['outcome']=='granted'
+    service.engine.observe=lambda *args:dict(face(70),camera_id=1,box=(10,10,40,40))
+    result=service.scan()
+    assert result['outcome']=='pending' and service.pending['pad_verified']
+    service.cancel_pending()
+    states=iter(['live','uncertain','live','live','live','live','live'])
+    service.antispoof.evaluate=lambda *args:dict(state=next(states))
+    assert service.scan()==dict(outcome='retry',reason='antispoof_uncertain')
+    assert service.pending is None
 
 
 def test_antispoof_model_integrity_and_preprocessing(tmp_path):
@@ -414,3 +424,24 @@ def test_antispoof_model_integrity_and_preprocessing(tmp_path):
     blob=face_blob(frame,(40,40,40,40))
     assert blob.shape==(1,3,80,80)
     assert list(blob[0,:,0,0])==[10,100,200]
+
+
+def test_model_directory_ignores_saved_paths_and_working_directory(tmp_path,monkeypatch):
+    from accesscontrol import config
+    monkeypatch.setattr(config.sys,'frozen',True,raising=False)
+    exe=tmp_path/'moved'/'FaceAccessControl.exe'
+    monkeypatch.setattr(config.sys,'executable',str(exe))
+    monkeypatch.chdir(tmp_path)
+    assert config.model_directory()==exe.parent/'models'
+    monkeypatch.setattr(config,'APP_DIR',tmp_path/'settings')
+    config.save_config(dict(server='test',detector_path='old',recognizer_path='old'))
+    assert config.load_config()=={'server':'test'}
+
+
+def test_face_pin_requires_explicit_antispoof_confirmation():
+    db=DBStub()
+    service=AccessService(db,{})
+    service.pending=dict(aid=1,method='face_pin',settings=DEFAULT_SETTINGS,expires=time.monotonic()+60)
+    assert service.submit_pin('5937')['outcome']=='denied'
+    assert not db.submitted
+    assert service.pending is None

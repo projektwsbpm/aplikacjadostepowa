@@ -330,9 +330,16 @@ def test_camera_black_frames_and_retry_messages(tmp_path,monkeypatch):
     monkeypatch.setattr(gui,'load_config',lambda:{})
     app=W.QApplication.instance() or W.QApplication([])
     window=gui.MainWindow()
+    recorded=[]
+    monkeypatch.setattr(window,'log',lambda text,*args: recorded.append(text))
     for reason,phrase in [('camera_unavailable','Kamera niedostępna'),('camera_image_blocked','Nie wykryto twarzy, sprawdź czy kamera jest włączona'),('no_usable_face','Nie wykryto twarzy'),('multiple_faces','więcej niż jedną')]:
         window.show_result(dict(outcome='retry',reason=reason))
-        assert phrase in window.screen.text()
+        assert window.screen.text()=='Odmowa dostępu'
+        assert gui.label(reason) in recorded[-1]
+    for outcome,reason in [('denied','spoof_suspected'),('retry','antispoof_uncertain'),('denied','unknown_person')]:
+        window.show_result(dict(outcome=outcome,reason=reason))
+        assert window.screen.text()=='Odmowa dostępu'
+        assert gui.label(reason) in recorded[-1]
     window.close();window.deleteLater()
     C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
     globals()['_qt_app']=app

@@ -164,11 +164,11 @@ def test_single_camera_mode_is_explicit_and_does_not_enable_pin_fallback():
     import numpy as np
     class TestCamera:
         def snapshot(self,_):
-            return dict(state='online',frame=np.zeros((2,2,3)),device={'id':1})
+            return dict(state='online',frame=np.zeros((2,2,3)),device={'id':1},timestamp=time.monotonic())
     class Engine:
         identifier='test'
         def observe(self,*args):
-            return dict(face(95),camera_id=1)
+            return dict(face(95),camera_id=1,box=(0,0,2,2))
     db=DBStub()
     db.templates=lambda _: [object()]
     service=AccessService(db,{})
@@ -177,6 +177,10 @@ def test_single_camera_mode_is_explicit_and_does_not_enable_pin_fallback():
     with pytest.raises(ValueError):
         service.scan()
     service.config={'single_camera_test':True}
+    class PAD:
+        def evaluate(self,*args):
+            return dict(state='live')
+    service.antispoof=PAD()
     assert service.scan()['outcome']=='granted'
     service.cameras=[CameraStub('unavailable')]
     assert not service.pin_only(DEFAULT_SETTINGS)
@@ -358,3 +362,55 @@ def test_saved_cameras_restart_by_identity(tmp_path,monkeypatch):
     window.close();window.deleteLater()
     C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
     globals()['_qt_app']=app
+
+
+def test_antispoof_blocks_photo_uncertainty_and_repeated_frames():
+    import numpy as np
+    from accesscontrol.antispoof import FrameGate
+    gate=FrameGate()
+    observation=dict(face(95),camera_id=1,antispoof={'state':'live'})
+    assert not gate.update(observation,1.0)
+    assert not gate.update(observation,1.0)
+    assert not gate.update(observation,1.2)
+    assert gate.update(observation,1.4)
+    assert not gate.update(dict(observation,user_id=2),1.6)
+    class Camera:
+        def snapshot(self,_):
+            return dict(state='online',frame=np.zeros((80,80,3),dtype=np.uint8),device={'id':1},timestamp=time.monotonic())
+    class Engine:
+        identifier='test'
+        def observe(self,*args):
+            return dict(face(95),camera_id=1,box=(10,10,40,40))
+    class PAD:
+        state='spoof'
+        def evaluate(self,*args):
+            return dict(state=self.state)
+    db=DBStub()
+    db.settings=lambda:(1,dict(DEFAULT_SETTINGS,scan_timeout_seconds=0.5))
+    db.templates=lambda _:[object()]
+    service=AccessService(db,{'single_camera_test':True})
+    service.cameras=[Camera()]
+    service.engine=Engine()
+    service.antispoof=PAD()
+    assert service.scan()==dict(outcome='denied',reason='spoof_suspected')
+    assert service.pending is None
+    service.antispoof.state='uncertain'
+    assert service.scan()==dict(outcome='retry',reason='antispoof_uncertain')
+    assert service.pending is None
+    service.antispoof.state='live'
+    assert service.scan()['outcome']=='granted'
+
+
+def test_antispoof_model_integrity_and_preprocessing(tmp_path):
+    import numpy as np
+    from accesscontrol.antispoof import AntiSpoofEngine,face_blob
+    with pytest.raises(ValueError):
+        AntiSpoofEngine(tmp_path/'missing.onnx')
+    path=tmp_path/'wrong.onnx'
+    path.write_bytes(b'wrong model')
+    with pytest.raises(ValueError):
+        AntiSpoofEngine(path)
+    frame=np.full((120,120,3),(10,100,200),dtype=np.uint8)
+    blob=face_blob(frame,(40,40,40,40))
+    assert blob.shape==(1,3,80,80)
+    assert list(blob[0,:,0,0])==[10,100,200]

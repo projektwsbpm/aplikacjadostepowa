@@ -23,8 +23,13 @@ def test_sql_end_to_end():
             db.save_person(admin,'No','Face',pin='5937')
         assert not db.people(admin)
         template=np.array([1,0],dtype=np.float32)
+        with pytest.raises(ValueError):
+            db.save_person(admin,'Weak','PIN',pin='1212',model='test-model',embedding=template)
+        assert not db.people(admin)
         person=db.save_person(admin,'Test','Person',pin='5937',model='test-model',embedding=template)
         assert len(db.templates('test-model'))==1
+        with pytest.raises(ValueError):
+            db.change_pin(admin,person,'1212')
         with pytest.raises(ValueError):
             db.save_person(admin,'Duplicate','PIN',pin='5937',model='test-model',embedding=template)
         assert len(db.people(admin))==1

@@ -26,10 +26,11 @@ def test_thresholds_and_conflicting_camera_evidence():
 
 
 def test_pin_policy_hashes_and_settings():
-    for pin in ['0000','111111','1234','9876','12','abcd','１２３４']:
+    for pin in ['0000','111111','1234','9876','1212','123123','121212','12121','1231231','9090','7890','2109','12','abcd','１２３４']:
         with pytest.raises(ValueError):
             validate_pin(pin)
-    validate_pin('5937')
+    for valid in ['5937','583106','59375938']:
+        validate_pin(valid)
     encoded=HASHER.hash('5937')
     assert '5937' not in encoded
     assert verify_pin(encoded,'5937') and not verify_pin(encoded,'5938')

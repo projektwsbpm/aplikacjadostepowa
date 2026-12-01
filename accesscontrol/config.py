@@ -30,13 +30,23 @@ PERMISSIONS = {
 def resource_path(relative):
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / relative
 
+def model_directory():
+    # Never use cwd (shortcut Start in) or saved absolute model paths.
+    base = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent
+    return base / 'models'
+
+
 def load_config():
     path = APP_DIR / "config.json"
     if not path.exists():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config.pop('detector_path', None)
+    config.pop('recognizer_path', None)
+    return config
 
 def save_config(config):
+    config = {k:v for k,v in config.items() if k not in ('detector_path','recognizer_path')}
     APP_DIR.mkdir(parents=True, exist_ok=True)
     path = APP_DIR / "config.json"
     temporary = path.with_suffix(".tmp")

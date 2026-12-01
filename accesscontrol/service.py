@@ -1,7 +1,7 @@
 """Application workflow with durable entry attempts and explicit failure modes."""
 import threading
 import time
-from pathlib import Path
+from .config import model_directory
 from .antispoof import AntiSpoofEngine, FrameGate, MODEL_NAME
 from .cameras import Camera, FaceEngine, quality_suspicion
 from .rules import Decision, decide_face
@@ -31,8 +31,9 @@ class AccessService:
         self.cameras=[]
 
     def load_models(self):
-        engine=FaceEngine(self.config['detector_path'],self.config['recognizer_path'])
-        antispoof=AntiSpoofEngine(Path(self.config['recognizer_path']).parent/MODEL_NAME)
+        directory=model_directory()
+        engine=FaceEngine(directory/'face_detection_yunet_2023mar.onnx',directory/'face_recognition_sface_2021dec.onnx')
+        antispoof=AntiSpoofEngine(model_directory()/MODEL_NAME)
         self.engine,self.antispoof=engine,antispoof
         return self.engine.identifier
 
@@ -44,6 +45,8 @@ class AccessService:
         return len(states)==2 and all(s['state']=='unavailable' for s in states)
 
     def scan(self):
+        if self.pending:
+            self.cancel_pending('cancelled')
         self.cancel.clear()
         revision,settings=self.db.settings()
         expected=1 if self.config.get('single_camera_test',False) else 2
@@ -59,7 +62,7 @@ class AccessService:
             if self.engine is None:
                 self.load_models()
             if self.antispoof is None:
-                self.antispoof=AntiSpoofEngine(Path(self.config['recognizer_path']).parent/MODEL_NAME)
+                self.antispoof=AntiSpoofEngine(model_directory()/MODEL_NAME)
             templates=self.db.templates(self.engine.identifier)
             if not templates:
                 raise ValueError('Enroll at least one face for the current recognition model.')
@@ -70,6 +73,7 @@ class AccessService:
             gate=FrameGate()
             pad_rejected=False
             pad_seen=False
+            pad_uncertain=False
             verified=False
             while time.monotonic()<deadline and not self.cancel.is_set():
                 snapshots=self.snapshots(settings)
@@ -85,6 +89,7 @@ class AccessService:
                             pad_seen=True
                             obs['antispoof']=self.antispoof.evaluate(frame,obs['box'],settings.get('antispoof_threshold',0.8))
                             pad_rejected |= obs['antispoof']['state']=='spoof'
+                            pad_uncertain |= obs['antispoof']['state'] not in ('live','spoof')
                         obs['pad_verified']=gate.update(obs,stamp)
                         observations.append(obs)
                         seen[cid]=obs
@@ -94,7 +99,7 @@ class AccessService:
                         gate.samples.pop(cid,None)
                 faces=[o for o in observations if o['result']=='face']
                 verified=bool(faces) and all(o['pad_verified'] for o in faces)
-                if pad_rejected or any(o['result']=='multiple_faces' for o in observations) or verified:
+                if pad_rejected or pad_uncertain or any(o['result']=='multiple_faces' for o in observations) or verified:
                     break
                 self.cancel.wait(0.15)
             if self.cancel.is_set():
@@ -106,7 +111,7 @@ class AccessService:
                     decision=Decision('denied','spoof_suspected')
                 elif any(o['result']=='multiple_faces' for o in observations):
                     decision=Decision('retry','multiple_faces')
-                elif not verified and pad_seen:
+                elif pad_uncertain or (not verified and pad_seen):
                     decision=Decision('retry','antispoof_uncertain')
                 else:
                     decision=decide_face(observations if verified else [],settings)
@@ -117,7 +122,7 @@ class AccessService:
                         decision=Decision('retry',reason)
             outcome,reason=self.db.finish_attempt(aid,decision,observations or list(seen.values()))
             if outcome=='pending':
-                self.pending=dict(aid=aid,settings=settings,method='face_pin',expires=time.monotonic()+settings['pin_timeout_seconds'])
+                self.pending=dict(aid=aid,settings=settings,method='face_pin',pad_verified=verified and not pad_uncertain and not pad_rejected,expires=time.monotonic()+settings['pin_timeout_seconds'])
             return dict(outcome=outcome,reason=reason)
         except Exception:
             try:
@@ -132,6 +137,9 @@ class AccessService:
         pending=self.pending
         if not pending:
             raise ValueError('Start a new entry attempt.')
+        if pending['method']=='face_pin' and pending.get('pad_verified') is not True:
+            self.cancel_pending('antispoof_uncertain')
+            return dict(outcome='denied',reason='antispoof_uncertain')
         if time.monotonic()>pending['expires']:
             self.cancel_pending('pin_timeout')
             return dict(outcome='denied',reason='pin_timeout')

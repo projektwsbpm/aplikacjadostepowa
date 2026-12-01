@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from . import __version__
-from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password
+from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
 from .database import Database
 from .cameras import detect_devices
 from .service import AccessService
@@ -354,14 +354,15 @@ class MainWindow(W.QMainWindow):
         self.start_camera_button=button('Uruchom wybrane kamery',self.start_cameras)
         bar.addWidget(self.start_camera_button)
         form.addRow(bar)
-        default_models=Path(sys.executable).parent/'models' if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent/'models'
-        self.detector=W.QLineEdit(self.config.get('detector_path',str(default_models/'face_detection_yunet_2023mar.onnx')))
-        self.recognizer=W.QLineEdit(self.config.get('recognizer_path',str(default_models/'face_recognition_sface_2021dec.onnx')))
-        for label,field in [('YuNet ONNX',self.detector),('SFace ONNX',self.recognizer)]:
-            row=W.QHBoxLayout()
-            row.addWidget(field)
-            row.addWidget(button('Przeglądaj',lambda checked=False,f=field:self.browse_model(f)))
-            form.addRow(label,row)
+        default_models=model_directory()
+        self.detector=W.QLineEdit(str(default_models/'face_detection_yunet_2023mar.onnx'))
+        self.recognizer=W.QLineEdit(str(default_models/'face_recognition_sface_2021dec.onnx'))
+        for title,field in [('YuNet ONNX',self.detector),('SFace ONNX',self.recognizer)]:
+            field.setReadOnly(True)
+            form.addRow(title,field)
+        location=W.QLabel('Modele są zawsze odczytywane z folderu models obok aplikacji, w tym oba modele antyspoofingu.')
+        location.setWordWrap(True)
+        form.addRow(location)
         form.addRow(button('Wczytaj / sprawdź modele',self.load_models))
         self.camera_state=W.QLabel('Kamery nie są uruchomione')
         form.addRow(self.camera_state)
@@ -458,7 +459,7 @@ class MainWindow(W.QMainWindow):
     def config_values(self):
         return dict(self.config,server=self.server.text().strip(),database=self.database.text().strip(),
                     username=self.username.text().strip(),integrated=self.integrated.isChecked(),
-                    trust_certificate=self.trust.isChecked(),detector_path=self.detector.text().strip(),recognizer_path=self.recognizer.text().strip())
+                    trust_certificate=self.trust.isChecked())
 
     def connect_db(self,initialize=False):
         cfg=self.config_values()
@@ -703,11 +704,6 @@ class MainWindow(W.QMainWindow):
             values.pop('preview')
             db,op=self.db,self.operator
             self.run(lambda:db.save_operator(op,**values,target=operator['id'] if operator else None),lambda _:self.mutated('Zapisano operatora.'))
-
-    def browse_model(self,field):
-        path,_=W.QFileDialog.getOpenFileName(self,'Wybierz lokalny model',field.text(),'Model ONNX (*.onnx)')
-        if path:
-            field.setText(path)
 
     def restore_saved_cameras(self):
         if not self.service or self.busy or self.service.cameras:

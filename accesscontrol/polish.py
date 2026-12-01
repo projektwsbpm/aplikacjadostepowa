@@ -29,7 +29,7 @@ LABELS = {
     'antispoof_uncertain':'Nie udało się zweryfikować twarzy. Spróbuj ponownie',
     'live':'Zaakceptowana','spoof':'Podejrzenie zdjęcia lub ekranu','uncertain':'Wynik niejednoznaczny',
     'state':'Wynik','live_score':'Wynik klasy żywej twarzy','attack_score':'Wynik klasy ataku',
-    'threshold':'Próg','samples':'Liczba kolejnych klatek',
+    'model_results':'Wyniki modeli','sha256':'Suma kontrolna','threshold':'Próg','samples':'Liczba kolejnych klatek',
 
     **SETTING_LABELS, **PERMISSION_LABELS,
     'Administrator':'Administrator','Reception':'Recepcja','Service':'Serwis','Viewer':'Obserwator',

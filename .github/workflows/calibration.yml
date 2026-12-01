@@ -1,0 +1,30 @@
+name: Build standalone calibration EXE
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'calibration.py'
+      - 'accesscontrol/**'
+      - 'requirements.txt'
+      - 'build_calibration.ps1'
+      - '.github/workflows/calibration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  calibration:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and smoke-test standalone calibration executable
+        shell: pwsh
+        run: ./build_calibration.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceCalibration-EXE
+          path: dist/FaceCalibration.exe
+          if-no-files-found: error
+          retention-days: 14

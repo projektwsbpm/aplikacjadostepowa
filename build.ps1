@@ -17,9 +17,17 @@ if (-not $smokeProcess.WaitForExit(45000)) {
     throw 'Packaged application did not finish its startup check'
 }
 if ($smokeProcess.ExitCode -ne 0) { throw 'Packaged application startup failed' }
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceCalibration --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph calibration.py
+if ($LASTEXITCODE -ne 0) { throw 'Calibration build failed' }
+$calibrationSmoke = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceCalibration.exe') -ArgumentList '--smoke-test' -PassThru
+if (-not $calibrationSmoke.WaitForExit(45000)) {
+    $calibrationSmoke.Kill()
+    throw 'Calibration startup timed out'
+}
+if ($calibrationSmoke.ExitCode -ne 0) { throw 'Calibration startup failed' }
 Remove-Item Env:QT_QPA_PLATFORM
 New-Item -ItemType Directory -Force dist/models | Out-Null
 Copy-Item models/* dist/models/ -Force
 Copy-Item README.md,THIRD_PARTY_NOTICES.md dist/ -Force
-Compress-Archive -Path dist/FaceAccessControl.exe,dist/models,dist/README.md,dist/THIRD_PARTY_NOTICES.md -DestinationPath dist/FaceAccessControl-Windows.zip -Force
+Compress-Archive -Path dist/FaceAccessControl.exe,dist/FaceCalibration.exe,dist/models,dist/README.md,dist/THIRD_PARTY_NOTICES.md -DestinationPath dist/FaceAccessControl-Windows.zip -Force
 Write-Host 'Built dist/FaceAccessControl-Windows.zip'

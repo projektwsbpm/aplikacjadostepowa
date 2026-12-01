@@ -1,3 +1,10 @@
+## Companion FaceCalibration 1.0.0
+
+- Add a separate read-only Polish calibration GUI using the existing SQL configuration, credential vault and local models.
+- Compare a 30-second camera session to one explicitly selected stored SFace template; export accepted vectors, per-frame scores, PAD diagnostics and rejection reasons to JSON.
+- Propose minimum accepted score minus a configurable margin (default 2 points), only with at least 20 accepted samples. No database or threshold changes. Single-person results do not measure false acceptance.
+- Include FaceCalibration.exe in the Windows package and smoke-test both executables.
+
 # Changelog
 
 ## 1.0.7

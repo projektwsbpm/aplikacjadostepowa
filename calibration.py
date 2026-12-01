@@ -1,5 +1,5 @@
 # INSTALL: py -m pip install -r requirements.txt
-# BUILD: powershell -ExecutionPolicy Bypass -File build.ps1
+# BUILD: powershell -ExecutionPolicy Bypass -File build_calibration.ps1
 """Read-only, single-person SFace calibration companion."""
 import json
 import sys

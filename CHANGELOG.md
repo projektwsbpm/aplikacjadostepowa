@@ -1,3 +1,9 @@
+## 1.0.10
+
+- Reject repeated PIN motifs (1212, 123123, 121212, including partial repetitions) and sequential digits crossing zero, in both creation and PIN changes. Existing stored PINs are unchanged and must be replaced through operator management.
+- Build the calibration companion separately with build_calibration.ps1 and its own workflow/artifact (FaceCalibration-EXE), containing only FaceCalibration.exe.
+- Remove the companion executable and its build from the main application package. The standalone calibrator reuses the main application's models and saved SQL configuration.
+
 ## 1.0.9
 
 - Apply the agreed piecewise decision scale: raw SFace 0/51/100 maps to 0/80/100 points. Existing configured decision thresholds use this scale without rounding.

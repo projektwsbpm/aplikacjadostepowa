@@ -185,6 +185,7 @@ class Database:
 
     @staticmethod
     def set_pin_in_transaction(cur, user, pin):
+        validate_pin(pin)
         for row in cur.execute('SELECT user_id,pin_verifier FROM dbo.user_credentials').fetchall():
             if row[0] != user and verify_pin(row[1], pin):
                 raise ValueError('This PIN is already assigned. Choose another code.')

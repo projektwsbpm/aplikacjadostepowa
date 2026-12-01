@@ -19,8 +19,12 @@ class Decision:
 def validate_pin(pin):
     if not re.fullmatch(r"[0-9]{4,8}", pin):
         raise ValueError("PIN must contain 4 to 8 digits.")
-    steps = [int(b) - int(a) for a, b in zip(pin, pin[1:])]
-    if len(set(pin)) == 1 or all(x == 1 for x in steps) or all(x == -1 for x in steps):
+    # Reject repeated motifs, including an incomplete final repetition (12121).
+    repeated = any(all(ch == pin[i % period] for i, ch in enumerate(pin))
+                   for period in range(1, len(pin) // 2 + 1))
+    # Modulo also catches sequences crossing zero, e.g. 7890 and 2109.
+    steps = [(int(b) - int(a)) % 10 for a, b in zip(pin, pin[1:])]
+    if repeated or all(x == 1 for x in steps) or all(x == 9 for x in steps):
         raise ValueError("PIN is too simple. Choose another code.")
 
 

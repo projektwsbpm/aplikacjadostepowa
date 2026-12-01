@@ -12,6 +12,7 @@ from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_co
 from .database import Database
 from .cameras import detect_devices
 from .service import AccessService
+from .input_guard import StartRequestGuard
 from .controller_widgets import StatusRing, CameraSymbols
 from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
 
@@ -102,6 +103,7 @@ class MainWindow(W.QMainWindow):
         self.operator_list=[]
         self.seen_events=set()
         self.camera_log_busy=False
+        self.start_guard=StartRequestGuard()
         self.restore_cameras_pending=False
         self.bus=Bus(self)
         self.bus.done.connect(self._done)
@@ -427,7 +429,7 @@ class MainWindow(W.QMainWindow):
         pending=bool(self.service and self.service.pending)
         self.accounts.setEnabled(not self.busy and not pending)
         self.refresh_button.setEnabled(bool(self.db) and not self.busy)
-        self.scan_button.setEnabled(bool(self.db) and not self.busy and not pending)
+        self.scan_button.setEnabled(bool(self.db))  # Count presses even while a scan/PIN is pending.
         self.pin_panel.setEnabled(not self.busy)
         self.cancel_button.setEnabled(bool(self.service and (pending or self.service.active_attempt)))
         self.management.setEnabled(not self.busy)
@@ -804,7 +806,15 @@ class MainWindow(W.QMainWindow):
             self.display('Naciśnij, aby rozpocząć\nlub użyj spacji','#94a3b8')
 
     def scan(self):
-        if not self.service or self.busy or self.service.pending or W.QApplication.activeModalWidget():
+        if not self.service or not self.db or W.QApplication.activeModalWidget():
+            return
+        if self.start_guard.press():
+            db=self.db
+            self.log('Wykryto wielokrotne uruchamianie logowania.','error')
+            self.run(db.record_start_spam,
+                     lambda _: self.log('Wykryto wielokrotne uruchamianie logowania — powiadomiono ochronę (symulacja).','error'),
+                     exclusive=False)
+        if self.busy or self.service.pending:
             return
         self.reset_timer.stop()
         self.display('Skanowanie…','#60a5fa')

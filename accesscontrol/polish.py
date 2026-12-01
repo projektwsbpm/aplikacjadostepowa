@@ -47,6 +47,8 @@ LABELS = {
     'unknown_person':'Nieznana osoba','ambiguous_match':'Niejednoznaczne dopasowanie','blocked_person':'Osoba zablokowana',
     'person_no_longer_active':'Osoba nie jest już aktywna','invalid_pin':'Niepoprawny PIN','pin_timeout':'Minął czas na PIN',
     'cancelled':'Anulowano','application_closed':'Zamknięto aplikację','cameras_recovered':'Kamery odzyskały obraz',
+    'login_start_spam':'Wielokrotne uruchamianie logowania',
+    'presses':'Liczba naciśnięć','window_seconds':'Okno czasowe (s)','quiet_seconds':'Cisza do ponownego uzbrojenia (s)',
     'scan_failed':'Błąd skanowania','low_match_score':'Niski wynik dopasowania',
     'service':'Serwis','administrator':'Administrator','client':'Klient','security':'Ochrona','simulated':'symulacja',
     'schema_initialized':'Zainicjalizowano schemat bazy','settings_changed':'Zmieniono ustawienia',

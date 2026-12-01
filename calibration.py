@@ -18,7 +18,7 @@ from accesscontrol.config import load_config, load_password, model_directory
 from accesscontrol.database import Database, rows
 from accesscontrol.cameras import Camera, FaceEngine, detect_devices
 from accesscontrol.antispoof import AntiSpoofEngine, MODEL_NAME
-from accesscontrol.rules import score_percent
+from accesscontrol.rules import raw_score
 
 VERSION = '1.0.0'
 DURATION = 30
@@ -93,7 +93,7 @@ def collect(task, context, person, device, stage, margin):
                     if vector.size != baseline.size:
                         raise ValueError('Wymiary wzorca nie odpowiadają bieżącemu modelowi.')
                     sample['cosine'] = float(np.dot(vector, baseline))
-                    sample['score'] = score_percent(sample['cosine'])
+                    sample['score'] = raw_score(sample['cosine'])
                     x, y, w, h = boxes[0]
                     crop = frame[max(0,y):max(0,y+h), max(0,x):max(0,x+w)]
                     sharpness = float(cv2.Laplacian(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()) if crop.size else 0

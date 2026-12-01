@@ -1,3 +1,10 @@
+## 1.0.9
+
+- Apply the agreed piecewise decision scale: raw SFace 0/51/100 maps to 0/80/100 points. Existing configured decision thresholds use this scale without rounding.
+- Keep the calibration companion on raw SFace scores to avoid recalibrating already transformed values. Stored face vectors remain compatible.
+- Preserve controller messages and diagnostic output; no new score details are displayed there.
+- This single-person calibration is a decision scale, not an estimate of recognition probability. Default displayed thresholds 50/60/80 correspond to raw scores 31.875/38.25/51.
+
 ## 1.0.8
 
 - Show a uniform Polish refusal message on the controller; retain detailed reasons in diagnostics.

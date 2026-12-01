@@ -379,7 +379,7 @@ class MainWindow(W.QMainWindow):
             field.setValue(value)
             self.setting_fields[key]=field
             form.addRow(SETTING_LABELS[key],field)
-        form.addRow(W.QLabel('Wskaźnik dopasowania: cosinus × 100 (ograniczony); skala robocza, nie prawdopodobieństwo.'))
+        form.addRow(W.QLabel('Dopasowanie: skala 0–100 pkt po kalibracji (51 SFace → 80 pkt); nie jest prawdopodobieństwem.'))
         form.addRow(button('Zapisz ustawienia',self.save_settings))
         form.addRow(button('Przywróć domyślne',self.restore_default_settings))
         form.addRow(button('Usuń historię starszą niż okres retencji',self.apply_retention))

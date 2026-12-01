@@ -6,6 +6,9 @@ python download_models.py
 if ($LASTEXITCODE -ne 0) { throw 'Model download or verification failed' }
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --add-data 'sql;sql' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+# Verify the shipped PAD model executes with the pinned OpenCV runtime.
+python -c "from accesscontrol.antispoof import AntiSpoofEngine; import numpy as np; e=AntiSpoofEngine('models/MiniFASNetV2.onnx'); print(e.evaluate(np.zeros((160,160,3),dtype=np.uint8),(40,40,60,60),0.8))"
+if ($LASTEXITCODE -ne 0) { throw 'Anti-spoof model validation failed' }
 # Verify that the actual frozen application starts and exits cleanly.
 $env:QT_QPA_PLATFORM = 'offscreen'
 $smokeProcess = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessControl.exe') -ArgumentList '--smoke-test' -PassThru

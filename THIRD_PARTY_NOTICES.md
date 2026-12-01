@@ -11,3 +11,9 @@ Qt/PySide6: https://doc.qt.io/qtforpython-6/licenses.html
 OpenCV: https://opencv.org/license/
 NumPy: https://numpy.org/doc/stable/license.html
 PyInstaller bundles the application for Windows; its bootloader exception applies to the generated executable. The application remains a source-available classroom project; this repository does not assign an additional open-source license to project-owned code.
+
+Passive anti-spoofing uses MiniFASNetV2 from Minivision Silent-Face-Anti-Spoofing (Apache-2.0), exported to ONNX by yakhyo/face-anti-spoofing.
+Model source: https://github.com/yakhyo/face-anti-spoofing/releases/tag/weights
+SHA-256: b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907
+The original and export-project licenses are included in docs and copied beside the model during packaging. The app uses the export's BGR, unnormalized 80x80 input and 2.7 crop scale. Its inference adapter is implemented locally.
+This experimental RGB check depends on camera and lighting, is not certified PAD, and does not guarantee resistance to photographs, screens or replay attacks. A high model score is not a calibrated probability.

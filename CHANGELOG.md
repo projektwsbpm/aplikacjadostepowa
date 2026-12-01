@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.6
+
+- Add offline MiniFASNetV2 anti-spoofing with a checksum-pinned ONNX model, separate audit results and a configurable default 0.80 score threshold (not probability).
+- Require three fresh consecutive accepted samples from the same camera/candidate. Suspected spoofing denies access; uncertainty and model errors never enable face/PIN access. The existing dual-camera-failure PIN path remains separate.
+- Add a circular status/start button, green/blue/red messages, two decorative camera lenses and a conditional PIN keypad; support controller-scoped Space and keyboard PIN handling.
+- Separate operator and role lists, show permissions when assigning a role and default new operators to Viewer.
+- Update the user manual. Real camera/photo/replay validation remains a deployment acceptance check.
+
+- Add a configuration button to restore and save all default business settings using the existing permission checks and audit trail.
+- Keep SQL connection, camera selection and model paths unchanged.
+
 ## 1.0.5
 
 - Show the camera power hint for black or predominantly uniform grey frames.

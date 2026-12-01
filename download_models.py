@@ -32,19 +32,20 @@ def download(destination):
             temporary.unlink(missing_ok=True)
         print('Downloaded and verified:',target.name)
     # Pinned MiniFASNet V2 ONNX export; the app runs entirely offline.
-    name='MiniFASNetV2.onnx'
-    expected='b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907'
-    target=destination/name
-    if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest()!=expected:
-        temporary=target.with_suffix('.download')
-        try:
-            with urllib.request.urlopen('https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/'+name,timeout=60) as response:
-                temporary.write_bytes(response.read())
-            if hashlib.sha256(temporary.read_bytes()).hexdigest()!=expected:
-                raise RuntimeError('Model checksum mismatch: '+name)
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
+    for name,expected in [
+        ('MiniFASNetV2.onnx','b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907'),
+        ('MiniFASNetV1SE.onnx','ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676')]:
+        target=destination/name
+        if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest()!=expected:
+            temporary=target.with_suffix('.download')
+            try:
+                with urllib.request.urlopen('https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/'+name,timeout=60) as response:
+                    temporary.write_bytes(response.read())
+                if hashlib.sha256(temporary.read_bytes()).hexdigest()!=expected:
+                    raise RuntimeError('Model checksum mismatch: '+name)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
     for notice in ('MiniFASNet_LICENSE.txt','MiniFASNet_ONNX_LICENSE.txt'):
         shutil.copyfile(Path(__file__).parent/'docs'/notice,destination/notice)
     print('Verified:',name)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.7
+
+- Resolve all models from models beside the executable (or source launcher), ignore and remove saved absolute model paths, and show read-only locations.
+- Require MiniFASNetV2 and V1SE to agree across five fresh samples spanning at least 0.6 seconds. Any uncertain or spoof frame ends the attempt without PIN. Log both model scores.
+- Require explicit verified PAD evidence before submitting a face-associated PIN; keep the two-camera failure PIN path separate.
+- RGB anti-spoofing remains experimental; validate photographs and screens on the target cameras.
+
 ## 1.0.6
 
 - Add offline MiniFASNetV2 anti-spoofing with a checksum-pinned ONNX model, separate audit results and a configurable default 0.80 score threshold (not probability).

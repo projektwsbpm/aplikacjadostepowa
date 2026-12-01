@@ -2,6 +2,7 @@
 import json
 
 SETTING_LABELS = {
+    'antispoof_threshold':'Próg antyspoofingu (wynik modelu 0,50–0,99)',
     'face_grant_threshold':'Próg zatwierdzenia twarzy',
     'face_pin_threshold':'Próg żądania PIN-u',
     'face_camera_check_threshold':'Próg sprawdzenia kamery i PIN-u',
@@ -22,6 +23,14 @@ PERMISSION_LABELS = {
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
 LABELS = {
+    'login':'Login','display_name':'Nazwa operatora','role_name':'Rola','name':'Nazwa roli','role_type':'Typ roli',
+    'antispoof_checked':'Weryfikacja antyspoofingowa',
+    'spoof_suspected':'Podejrzenie zdjęcia lub ekranu — odmowa wejścia',
+    'antispoof_uncertain':'Nie udało się zweryfikować twarzy. Spróbuj ponownie',
+    'live':'Zaakceptowana','spoof':'Podejrzenie zdjęcia lub ekranu','uncertain':'Wynik niejednoznaczny',
+    'state':'Wynik','live_score':'Wynik klasy żywej twarzy','attack_score':'Wynik klasy ataku',
+    'threshold':'Próg','samples':'Liczba kolejnych klatek',
+
     **SETTING_LABELS, **PERMISSION_LABELS,
     'Administrator':'Administrator','Reception':'Recepcja','Service':'Serwis','Viewer':'Obserwator',
     'id':'ID','first_name':'Imię','last_name':'Nazwisko','status':'Status','started_at':'Data rozpoczęcia',

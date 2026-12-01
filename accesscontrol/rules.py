@@ -32,6 +32,9 @@ def verify_pin(encoded, pin):
 
 
 def validate_settings(settings):
+    pad = settings.get("antispoof_threshold", 0.8)
+    if not isfinite(pad) or not 0.5 <= pad <= 0.99:
+        raise ValueError("Próg antyspoofingu musi mieścić się w zakresie 0,50–0,99.")
     low = settings["face_camera_check_threshold"]
     middle = settings["face_pin_threshold"]
     high = settings["face_grant_threshold"]

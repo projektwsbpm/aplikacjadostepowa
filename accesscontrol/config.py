@@ -6,6 +6,7 @@ from pathlib import Path
 
 APP_DIR = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "FaceAccessControl"
 DEFAULT_SETTINGS = {
+    "antispoof_threshold": 0.8,
     "face_grant_threshold": 80.0,
     "face_pin_threshold": 60.0,
     "face_camera_check_threshold": 50.0,

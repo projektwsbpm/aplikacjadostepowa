@@ -12,6 +12,7 @@ from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_co
 from .database import Database
 from .cameras import detect_devices
 from .service import AccessService
+from .controller_widgets import StatusRing, CameraSymbols
 from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
 
 
@@ -223,18 +224,21 @@ class MainWindow(W.QMainWindow):
     def build_controller(self):
         panel=W.QWidget()
         layout=W.QVBoxLayout(panel)
-        layout.addStretch()
-        self.screen=W.QLabel('Naciśnij przycisk, aby rozpocząć')
-        self.screen.setAlignment(C.Qt.AlignCenter)
-        self.screen.setMinimumHeight(180)
-        self.screen.setWordWrap(True)
-        self.screen.setStyleSheet('background:#0b1220;border:3px solid #475569;border-radius:16px;font-size:32px;color:#f8fafc;')
-        layout.addWidget(self.screen)
-        self.scan_button=button('Rozpocznij skanowanie',self.scan)
-        self.scan_button.setMinimumHeight(65)
-        layout.addWidget(self.scan_button)
+        layout.setSpacing(6)
+        layout.addSpacing(12)
+        self.screen=StatusRing()
+        self.screen.clicked.connect(self.scan)
+        self.scan_button=self.screen
+        layout.addWidget(self.screen,0,C.Qt.AlignHCenter)
+        layout.addWidget(CameraSymbols(),0,C.Qt.AlignHCenter)
+        self.scan_shortcut=G.QShortcut(G.QKeySequence('Space'),panel)
+        self.scan_shortcut.setContext(C.Qt.WidgetWithChildrenShortcut)
+        self.scan_shortcut.setAutoRepeat(False)
+        self.scan_shortcut.activated.connect(self.scan)
         self.pin_panel=W.QWidget()
+        self.pin_panel.setFixedWidth(280)
         pin_layout=W.QVBoxLayout(self.pin_panel)
+        pin_layout.setContentsMargins(0,0,0,0)
         self.pin_input=secret()
         self.pin_input.setMaxLength(8)
         self.pin_input.setAlignment(C.Qt.AlignCenter)
@@ -245,13 +249,15 @@ class MainWindow(W.QMainWindow):
         for i,label in enumerate(['1','2','3','4','5','6','7','8','9','⌫','0','OK']):
             handler=self.submit_pin if label=='OK' else (self.pin_input.backspace if label=='⌫' else lambda checked=False,t=label:self.pin_input.insert(t))
             key_button=button(label,handler)
+            key_button.setMinimumHeight(36)
             key_button.setFocusPolicy(C.Qt.NoFocus)
             keys.addWidget(key_button,i//3,i%3)
         pin_layout.addLayout(keys)
-        layout.addWidget(self.pin_panel)
+        layout.addWidget(self.pin_panel,0,C.Qt.AlignHCenter)
         self.pin_panel.hide()
         self.cancel_button=button('Anuluj',self.cancel_attempt)
-        layout.addWidget(self.cancel_button)
+        self.cancel_button.setFixedWidth(280)
+        layout.addWidget(self.cancel_button,0,C.Qt.AlignHCenter)
         layout.addStretch()
         layout.addWidget(W.QLabel('Symulowany kontroler ścienny • rejestrowane są tylko próby wejścia'))
         self.tabs.addTab(panel,'1 · Kontroler')
@@ -270,17 +276,32 @@ class MainWindow(W.QMainWindow):
         layout.addLayout(bar)
         self.people_table=self.table()
         layout.addWidget(self.people_table,2)
-        bar=W.QHBoxLayout()
-        for title,permission,callback in [('Nowa rola','roles.manage',self.add_role),('Edytuj rolę','roles.manage',self.edit_role),
-                ('Konflikty uprawnień','roles.manage',self.edit_conflicts),('Dodaj operatora','operators.manage',self.add_operator),
-                ('Edytuj operatora','operators.manage',self.edit_operator)]:
-            control=button(title,callback)
-            bar.addWidget(control)
-            self.actions[control]=permission
-        layout.addLayout(bar)
         layout.addWidget(W.QLabel('Historia prób wejścia — wszystkie wyniki, ostatnie 500 wpisów (bez wyjść)'))
         self.history_table=self.table()
         layout.addWidget(self.history_table,2)
+        self.identity_group=W.QGroupBox('Operatorzy aplikacji i role uprawnień')
+        identity_layout=W.QVBoxLayout(self.identity_group)
+        explanation=W.QLabel('Operator to konto obsługi aplikacji. Administrator to operator z rolą Administrator.\nOsoby korzystające z kontrolera dodaje się osobno przyciskiem „Dodaj osobę”.')
+        explanation.setWordWrap(True)
+        identity_layout.addWidget(explanation)
+        self.identity_tabs=W.QTabWidget()
+        identity_layout.addWidget(self.identity_tabs)
+        for title,table_name,actions in [
+            ('Operatorzy','operators_table',[('Dodaj operatora','operators.manage',self.add_operator),('Edytuj zaznaczonego operatora','operators.manage',self.edit_operator)]),
+            ('Role i uprawnienia','roles_table',[('Dodaj rolę','roles.manage',self.add_role),('Edytuj zaznaczoną rolę','roles.manage',self.edit_role),('Konflikty uprawnień (zaawansowane)','roles.manage',self.edit_conflicts)])]:
+            page=W.QWidget()
+            page_layout=W.QVBoxLayout(page)
+            bar=W.QHBoxLayout()
+            for title_action,permission,callback in actions:
+                control=button(title_action,callback)
+                bar.addWidget(control)
+                self.actions[control]=permission
+            page_layout.addLayout(bar)
+            table=self.table()
+            setattr(self,table_name,table)
+            page_layout.addWidget(table)
+            self.identity_tabs.addTab(page,title)
+        layout.addWidget(self.identity_group,2)
         self.tabs.addTab(self.management,'2 · Zarządzanie')
 
     def build_diagnostics(self):
@@ -350,6 +371,9 @@ class MainWindow(W.QMainWindow):
         for key,value in DEFAULT_SETTINGS.items():
             field=SpinBox() if isinstance(value,int) else DoubleSpinBox()
             field.setRange(0,10000 if isinstance(value,int) else 300)
+            if key=='antispoof_threshold':
+                field.setRange(0.5,0.99)
+                field.setSingleStep(0.01)
             field.setValue(value)
             self.setting_fields[key]=field
             form.addRow(SETTING_LABELS[key],field)
@@ -412,6 +436,7 @@ class MainWindow(W.QMainWindow):
             self.tabs.setCurrentIndex(0)
         for control,permission in self.actions.items():
             control.setEnabled(permission in self.permissions and not self.busy)
+        self.identity_group.setVisible(bool(self.permissions & {'roles.manage','operators.manage'}))
         self.people_table.setVisible('users.view' in self.permissions)
         self.history_table.setVisible('history.view' in self.permissions)
         allowed=(bootstrap or 'settings.manage' in self.permissions) and not self.busy and not pending
@@ -478,16 +503,19 @@ class MainWindow(W.QMainWindow):
             op=selected if any(o['id']==selected for o in operators) else (operators[0]['id'] if operators else None)
             perms=db.permissions(op) if op else set()
             _,settings=db.settings()
-            return dict(operators=operators,op=op,permissions=perms,settings=settings,
+            roles=db.roles() if perms & {'roles.manage','operators.manage'} else []
+            role_codes={r['id']:db.role_codes(r['id']) for r in roles}
+            return dict(role_codes=role_codes,operators=operators,op=op,permissions=perms,settings=settings,
                         people=db.people(op) if 'users.view' in perms else [],
                         history=db.history(op) if 'history.view' in perms else [],
                         events=db.events(op) if 'diagnostics.view' in perms else [],
-                        roles=db.roles() if perms & {'roles.manage','operators.manage'} else [])
+                        roles=roles)
         def done(data):
             self.permissions=data['permissions']
             self.settings=data['settings']
             self.people=data['people']
             self.role_list=data['roles']
+            self.role_codes=data['role_codes']
             self.operator_list=data['operators']
             self.accounts.blockSignals(True)
             self.accounts.clear()
@@ -497,6 +525,8 @@ class MainWindow(W.QMainWindow):
             self.accounts.blockSignals(False)
             for key,field in self.setting_fields.items():
                 field.setValue(self.settings[key])
+            self.fill_table(self.operators_table,[dict(id=o['id'],login=o['login'],display_name=o['display_name'],role_name=label(o['role_name'])) for o in self.operator_list] if self.permissions & {'roles.manage','operators.manage'} else [])
+            self.fill_table(self.roles_table,[dict(id=r['id'],name=label(r['name']) if r['is_builtin'] else r['name'],role_type='Wbudowana (tylko odczyt)' if r['is_builtin'] else 'Niestandardowa',permissions=', '.join(PERMISSION_LABELS[c] for c in self.role_codes[r['id']])) for r in self.role_list])
             self.fill_table(self.people_table,self.people)
             self.fill_table(self.history_table,data['history'])
             for event in reversed(data['events']):
@@ -515,6 +545,8 @@ class MainWindow(W.QMainWindow):
 
     def switch_operator(self):
         self.permissions=set()
+        self.fill_table(self.operators_table,[])
+        self.fill_table(self.roles_table,[])
         self.fill_table(self.people_table,[])
         self.fill_table(self.history_table,[])
         self.apply_permissions()
@@ -610,14 +642,15 @@ class MainWindow(W.QMainWindow):
         self.role_dialog()
 
     def edit_role(self):
-        custom=[r for r in self.role_list if not r['is_builtin']]
-        if not custom:
-            W.QMessageBox.information(self,'Role','Najpierw utwórz rolę niestandardową. Role wbudowane są tylko do odczytu.')
+        row=self.roles_table.currentRow()
+        if row<0 or row>=len(self.role_list):
+            W.QMessageBox.information(self,'Rola','Zaznacz rolę na liście.')
             return
-        values=form_dialog(self,'Wybierz rolę',[('role','Rola',choices([(label(r['name']) if r.get('is_builtin') else r['name'],r['id']) for r in custom]))])
-        if values:
-            role=next(r for r in custom if r['id']==values['role'])
-            self.run(lambda:self.db.role_codes(role['id']),lambda codes:self.role_dialog(role,codes))
+        role=self.role_list[row]
+        if role['is_builtin']:
+            W.QMessageBox.information(self,'Rola','Rola wbudowana jest tylko do odczytu. Dodaj rolę niestandardową, aby wybrać własne uprawnienia.')
+            return
+        self.role_dialog(role,self.role_codes[role['id']])
 
     def role_dialog(self,role=None,codes=()):
         fields=[('name','Nazwa roli',W.QLineEdit(role['name'] if role else ''))]
@@ -644,17 +677,29 @@ class MainWindow(W.QMainWindow):
         self.operator_dialog()
 
     def edit_operator(self):
-        values=form_dialog(self,'Wybierz operatora',[('op','Operator',choices([(o['display_name'],o['id']) for o in self.operator_list]))])
-        if values:
-            self.operator_dialog(next(o for o in self.operator_list if o['id']==values['op']))
+        row=self.operators_table.currentRow()
+        if row<0 or row>=len(self.operator_list):
+            W.QMessageBox.information(self,'Operator','Zaznacz operatora na liście.')
+            return
+        self.operator_dialog(self.operator_list[row])
 
     def operator_dialog(self,operator=None):
-        current=next((r['id'] for r in self.role_list if operator and r['name']==operator['role_name']),None)
-        values=form_dialog(self,'Konto operatora',[
+        current=next((r['id'] for r in self.role_list if r['name']==(operator['role_name'] if operator else 'Viewer')),None)
+        role=choices([(label(r['name']) if r.get('is_builtin') else r['name'],r['id']) for r in self.role_list],current)
+        rights=W.QLabel()
+        rights.setWordWrap(True)
+        def preview():
+            codes=getattr(self,'role_codes',{}).get(role.currentData(),[])
+            rights.setText('\n'.join('• '+PERMISSION_LABELS[c] for c in codes) or 'Brak uprawnień')
+        role.currentIndexChanged.connect(preview)
+        preview()
+        values=form_dialog(self,'Edytuj operatora' if operator else 'Dodaj operatora',[
             ('login','Login',W.QLineEdit(operator['login'] if operator else '')),
-            ('display','Nazwa wyświetlana',W.QLineEdit(operator['display_name'] if operator else '')),
-            ('role','Rola',choices([(label(r['name']) if r.get('is_builtin') else r['name'],r['id']) for r in self.role_list],current))])
+            ('display','Imię i nazwisko / nazwa',W.QLineEdit(operator['display_name'] if operator else '')),
+            ('role','Rola (Administrator = pełny dostęp)',role),
+            ('preview','Uprawnienia wybranej roli',rights)])
         if values:
+            values.pop('preview')
             db,op=self.db,self.operator
             self.run(lambda:db.save_operator(op,**values,target=operator['id'] if operator else None),lambda _:self.mutated('Zapisano operatora.'))
 
@@ -755,15 +800,14 @@ class MainWindow(W.QMainWindow):
             self.run(lambda:db.apply_retention(op),lambda count:self.mutated(f'Zastosowano retencję; usunięte zakończone próby: {count}.'))
 
     def display(self,message,color='#f8fafc'):
-        self.screen.setText(message)
-        self.screen.setStyleSheet(f'background:#0b1220;border:3px solid {color};border-radius:16px;font-size:32px;color:{color};')
+        self.screen.set_status(message,color)
 
     def reset_controller(self):
         if not self.busy and not (self.service and self.service.pending):
-            self.display('Naciśnij przycisk, aby rozpocząć')
+            self.display('Naciśnij, aby rozpocząć\nlub użyj spacji','#94a3b8')
 
     def scan(self):
-        if not self.service or self.busy:
+        if not self.service or self.busy or self.service.pending or W.QApplication.activeModalWidget():
             return
         self.reset_timer.stop()
         self.display('Skanowanie…','#60a5fa')
@@ -775,10 +819,10 @@ class MainWindow(W.QMainWindow):
         self.pin_input.clear()
         self.pin_panel.setVisible(outcome=='pending')
         if outcome=='pending':
-            self.display('Sprawdź kamerę — podaj PIN' if reason=='camera_check_pin' else 'Podaj PIN','#facc15')
+            self.display('Sprawdź kamerę\ni wprowadź PIN' if reason=='camera_check_pin' else 'Wprowadź PIN','#60a5fa')
             # Focus is restored after permissions/refresh re-enable the PIN panel.
         elif outcome=='granted':
-            self.display('Zatwierdzono','#4ade80')
+            self.display('Przyznano dostęp','#4ade80')
         elif outcome=='retry':
             messages={
                 'no_usable_face':'Nie wykryto twarzy',
@@ -788,12 +832,13 @@ class MainWindow(W.QMainWindow):
                 'ambiguous_match':'Niejednoznaczne rozpoznanie — spróbuj ponownie',
                 'camera_unavailable':'Kamera niedostępna — sprawdź podłączenie i uprawnienia',
                 'camera_image_blocked':'Nie wykryto twarzy, sprawdź czy kamera jest włączona',
+                'antispoof_uncertain':label('antispoof_uncertain'),
                 'cancelled':'Anulowano próbę wejścia',
                 'cameras_recovered':'Kamery odzyskały obraz — rozpocznij skanowanie',
             }
-            self.display(messages.get(reason,'Spróbuj ponownie'),'#facc15')
+            self.display(messages.get(reason,'Spróbuj ponownie'),'#f87171')
         else:
-            self.display('Dostęp odrzucony','#f87171')
+            self.display(label(reason) if reason=='spoof_suspected' else 'Dostęp zablokowany','#f87171')
         self.log(f'Próba wejścia: {label(outcome)}; powód: {label(reason)}','success' if outcome=='granted' else ('error' if outcome in ('denied','error') else 'info'))
         if outcome!='pending':
             self.reset_timer.start(int(self.settings['message_display_seconds']*1000))

@@ -129,7 +129,7 @@ class Database:
         data = self.read('SELECT TOP(1) id,settings_json FROM dbo.settings_revisions ORDER BY id DESC')
         if not data:
             raise RuntimeError('Initialize the database first.')
-        return data[0]['id'], json.loads(data[0]['settings_json'])
+        return data[0]['id'], {**DEFAULT_SETTINGS, **json.loads(data[0]['settings_json'])}
 
     def save_settings(self, operator, settings):
         validate_settings(settings)
@@ -354,6 +354,10 @@ class Database:
             for obs in observations:
                 cur.execute('''INSERT dbo.camera_observations(access_attempt_id,camera_id,candidate_user_id,match_score,face_count,result_code)
                     VALUES (?,?,?,?,?,?)''',aid,obs['camera_id'],obs.get('user_id'),obs.get('cosine'),obs.get('face_count',0),obs['result'])
+            for obs in observations:
+                if 'antispoof' in obs:
+                    self.event(cur,'antispoof_checked',obs['antispoof'],attempt=aid,camera=obs['camera_id'],
+                               severity='warning' if obs['antispoof']['state']!='live' else 'info')
             cur.execute('''UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,
                 finished_at=CASE WHEN ?='pending' THEN NULL ELSE SYSUTCDATETIME() END,
                 method=CASE WHEN ?='pending' THEN 'face_pin' ELSE method END WHERE id=?''',outcome,reason,decision.user_id,outcome,outcome,aid)

@@ -137,7 +137,7 @@ class FaceEngine:
             return 1,embedding/norm,boxes
 
     def observe(self, frame, camera_id, templates):
-        count,embedding=self.extract(frame)
+        count,embedding,boxes=self.extract_details(frame)
         obs=dict(camera_id=camera_id,face_count=count,result='multiple_faces' if count>1 else 'no_face')
         if embedding is None:
             return obs
@@ -151,7 +151,7 @@ class FaceEngine:
                 cosine=float(np.dot(embedding,known/norm))
                 scores.append((cosine,person))
         scores.sort(key=lambda x:x[0],reverse=True)
-        obs.update(result='face',user_id=None,score=0.0)
+        obs.update(result='face',user_id=None,score=0.0,box=boxes[0])
         if scores:
             cosine,person=scores[0]
             obs.update(user_id=person['user_id'],status=person['status'],cosine=cosine,score=score_percent(cosine),

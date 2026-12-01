@@ -1,6 +1,8 @@
 """Application workflow with durable entry attempts and explicit failure modes."""
 import threading
 import time
+from pathlib import Path
+from .antispoof import AntiSpoofEngine, FrameGate, MODEL_NAME
 from .cameras import Camera, FaceEngine, quality_suspicion
 from .rules import Decision, decide_face
 
@@ -11,6 +13,7 @@ class AccessService:
         self.config=config
         self.cameras=[]
         self.engine=None
+        self.antispoof=None
         self.cancel=threading.Event()
         self.active_attempt=None
         self.pending=None
@@ -28,7 +31,9 @@ class AccessService:
         self.cameras=[]
 
     def load_models(self):
-        self.engine=FaceEngine(self.config['detector_path'],self.config['recognizer_path'])
+        engine=FaceEngine(self.config['detector_path'],self.config['recognizer_path'])
+        antispoof=AntiSpoofEngine(Path(self.config['recognizer_path']).parent/MODEL_NAME)
+        self.engine,self.antispoof=engine,antispoof
         return self.engine.identifier
 
     def snapshots(self,settings):
@@ -53,28 +58,58 @@ class AccessService:
                 return dict(outcome='pending',reason='both_cameras_unavailable')
             if self.engine is None:
                 self.load_models()
+            if self.antispoof is None:
+                self.antispoof=AntiSpoofEngine(Path(self.config['recognizer_path']).parent/MODEL_NAME)
             templates=self.db.templates(self.engine.identifier)
             if not templates:
                 raise ValueError('Enroll at least one face for the current recognition model.')
             deadline=time.monotonic()+settings['scan_timeout_seconds']
             observations=[]
             seen={}
+            timestamps={}
+            gate=FrameGate()
+            pad_rejected=False
+            pad_seen=False
+            verified=False
             while time.monotonic()<deadline and not self.cancel.is_set():
                 snapshots=self.snapshots(settings)
                 observations=[]
                 for snapshot in snapshots:
                     frame=snapshot['frame']
-                    if frame is not None:
-                        obs=self.engine.observe(frame,snapshot['device']['id'],templates)
+                    cid=snapshot['device']['id']
+                    stamp=snapshot.get('timestamp',0)
+                    if frame is not None and stamp>timestamps.get(cid,0):
+                        timestamps[cid]=stamp
+                        obs=self.engine.observe(frame,cid,templates)
+                        if obs['result']=='face':
+                            pad_seen=True
+                            obs['antispoof']=self.antispoof.evaluate(frame,obs['box'],settings.get('antispoof_threshold',0.8))
+                            pad_rejected |= obs['antispoof']['state']=='spoof'
+                        obs['pad_verified']=gate.update(obs,stamp)
                         observations.append(obs)
-                        seen[snapshot['device']['id']]=obs
-                if any(o['result'] in ('face','multiple_faces') for o in observations):
+                        seen[cid]=obs
+                    elif frame is not None and cid in seen:
+                        observations.append(seen[cid])
+                    elif frame is None:
+                        gate.samples.pop(cid,None)
+                faces=[o for o in observations if o['result']=='face']
+                verified=bool(faces) and all(o['pad_verified'] for o in faces)
+                if pad_rejected or any(o['result']=='multiple_faces' for o in observations) or verified:
                     break
                 self.cancel.wait(0.15)
             if self.cancel.is_set():
                 decision=Decision('retry','cancelled')
             else:
-                decision=decide_face(observations,settings)
+                if time.monotonic()>=deadline:
+                    verified=False
+                if pad_rejected:
+                    decision=Decision('denied','spoof_suspected')
+                elif any(o['result']=='multiple_faces' for o in observations):
+                    decision=Decision('retry','multiple_faces')
+                elif not verified and pad_seen:
+                    decision=Decision('retry','antispoof_uncertain')
+                else:
+                    decision=decide_face(observations if verified else [],settings)
                 if decision.reason=='no_usable_face':
                     current=self.snapshots(settings)
                     if current and all(s['frame'] is None for s in current):

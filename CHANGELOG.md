@@ -1,3 +1,8 @@
+## 1.0.11
+
+- Count combined controller button/Space start requests, including during an active scan or pending PIN. Five requests within ten seconds record one diagnostic incident and one simulated security notification.
+- Rearm after thirty seconds without requests. Repeated input does not start concurrent scans or change the controller message. Held-key auto-repeat is excluded.
+
 ## 1.0.10
 
 - Reject repeated PIN motifs (1212, 123123, 121212, including partial repetitions) and sequential digits crossing zero, in both creation and PIN changes. Existing stored PINs are unchanged and must be replaced through operator management.

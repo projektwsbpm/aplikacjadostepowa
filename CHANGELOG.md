@@ -1,3 +1,8 @@
+## 1.0.8
+
+- Show a uniform Polish refusal message on the controller; retain detailed reasons in diagnostics.
+- Ship the standalone FaceCalibration companion in the same Windows package.
+
 ## Companion FaceCalibration 1.0.0
 
 - Add a separate read-only Polish calibration GUI using the existing SQL configuration, credential vault and local models.

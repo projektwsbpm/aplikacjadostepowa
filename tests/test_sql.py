@@ -19,6 +19,9 @@ def test_sql_end_to_end():
         db.initialize(create_database=True)
         admin=db.operators()[0]['id']
         db.initialize(admin)  # Repeated initialization retains data and settings.
+        db.record_start_spam()
+        notices=db.read("SELECT n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type='login_start_spam'")
+        assert notices==[{'recipient_type':'security','status':'simulated'}]
         with pytest.raises(ValueError):
             db.save_person(admin,'No','Face',pin='5937')
         assert not db.people(admin)

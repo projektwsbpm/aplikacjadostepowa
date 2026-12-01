@@ -820,22 +820,9 @@ class MainWindow(W.QMainWindow):
             # Focus is restored after permissions/refresh re-enable the PIN panel.
         elif outcome=='granted':
             self.display('Przyznano dostęp','#4ade80')
-        elif outcome=='retry':
-            messages={
-                'no_usable_face':'Nie wykryto twarzy',
-                'multiple_faces':'Wykryto więcej niż jedną twarz',
-                'different_people':'Różne osoby przed kamerami — spróbuj ponownie',
-                'inconsistent_camera_results':'Niezgodne wyniki kamer — spróbuj ponownie',
-                'ambiguous_match':'Niejednoznaczne rozpoznanie — spróbuj ponownie',
-                'camera_unavailable':'Kamera niedostępna — sprawdź podłączenie i uprawnienia',
-                'camera_image_blocked':'Nie wykryto twarzy, sprawdź czy kamera jest włączona',
-                'antispoof_uncertain':label('antispoof_uncertain'),
-                'cancelled':'Anulowano próbę wejścia',
-                'cameras_recovered':'Kamery odzyskały obraz — rozpocznij skanowanie',
-            }
-            self.display(messages.get(reason,'Spróbuj ponownie'),'#f87171')
         else:
-            self.display(label(reason) if reason=='spoof_suspected' else 'Dostęp zablokowany','#f87171')
+            # Keep detailed refusal reasons in diagnostics, not on the wall controller.
+            self.display('Anulowano próbę wejścia' if reason=='cancelled' else 'Odmowa dostępu','#f87171')
         self.log(f'Próba wejścia: {label(outcome)}; powód: {label(reason)}','success' if outcome=='granted' else ('error' if outcome in ('denied','error') else 'info'))
         if outcome!='pending':
             self.reset_timer.start(int(self.settings['message_display_seconds']*1000))

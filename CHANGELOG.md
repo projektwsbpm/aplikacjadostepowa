@@ -1,3 +1,11 @@
+## 1.1.0
+- Add an encrypted virtual SD card with users/ and access_log/ folders. Cache user status, PIN verifiers and face vectors; keep the encryption key in the OS credential vault.
+- Continue access decisions offline using the last synchronized snapshot and journal entries before reporting access granted. Synchronize UUID/version records transactionally without duplicates when SQL returns; administration stays online-only.
+- At 90% capacity remove only SQL-acknowledged logs. Alert if storage reaches 90% while SQL remains offline; block entry if neither SQL nor SD can record it.
+- Add persisted simulation switches for SQL failure, SD failure, SD full and controller offline >24 h.
+- Start on diagnostics, perform real power/camera/SQL/card/model checks, warm up inference and switch to the controller after checks finish and at least ten seconds elapsed.
+- Add independent FaceAccessMonitor.exe for the database host: check all registered controller heartbeats, alert after >24 h, deduplicate alerts and report recovery. Notifications remain simulated.
+
 ## 1.0.13
 - During entry scans only, black/uniform grey frames first log a simulated switch to night mode. After five continuous seconds, log suspected shutter obstruction and a simulated service notification.
 - Reset the timer when usable imagery returns; each entry starts its own timer, regardless of earlier camera state. Short scan timeouts allow the five-second check. A usable second camera can still complete recognition normally.

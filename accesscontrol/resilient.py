@@ -17,6 +17,10 @@ def utcnow():
     return datetime.now(timezone.utc).isoformat()
 
 
+class EntryStorageUnavailable(CardError):
+    """Neither SQL nor the local card can safely support this entry."""
+
+
 class ResilientDatabase:
     def __init__(self, sql, config, notify=None, card=None):
         self.sql=sql
@@ -99,7 +103,10 @@ class ResilientDatabase:
 
     def _require_cache(self):
         # Do not keep granting from RAM after an SD failure.
-        self.cache=self.card.load_users()
+        try:
+            self.cache=self.card.load_users()
+        except OSError as exc:
+            raise EntryStorageUnavailable(str(exc)) from exc
         return self.cache
 
     def maintenance(self, sync=True):
@@ -245,7 +252,7 @@ class ResilientDatabase:
                 self.card.write_record(record)
             except OSError:
                 self._state('sd_write_failed',True)
-                raise CardError('Brak SQL i możliwości zapisu na SD — dostęp zablokowany.')
+                raise EntryStorageUnavailable('Brak SQL i możliwości zapisu na SD — dostęp zablokowany.')
             self._state('sd_write_failed',False)
             self.maintenance(sync=False)
             return record['decision'],record.get('reason')

@@ -12,7 +12,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from . import __version__
 from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
 from .database import Database
-from .resilient import ResilientDatabase
+from .resilient import ResilientDatabase, EntryStorageUnavailable
 from .boot import boot_system
 from .cameras import detect_devices
 from .service import AccessService
@@ -291,6 +291,9 @@ class MainWindow(W.QMainWindow):
             self.log(message,'error')
             if self.booting:
                 self.boot_checks_done=True
+            elif isinstance(error,EntryStorageUnavailable):
+                self.reset_timer.stop()
+                self.display('System niedostępny —\nskontaktuj się\nz ochroną','#ef4444')
             elif exclusive:
                 self.display('Błąd — dostęp zablokowany','#ef4444')
                 W.QMessageBox.warning(self,'Operacja nie powiodła się',message)

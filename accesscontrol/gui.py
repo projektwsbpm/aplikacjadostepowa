@@ -5,11 +5,15 @@ from logging.handlers import RotatingFileHandler
 import sys
 import threading
 import time
+import uuid
+import socket
 from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from . import __version__
 from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
 from .database import Database
+from .resilient import ResilientDatabase
+from .boot import boot_system
 from .cameras import detect_devices
 from .service import AccessService
 from .input_guard import StartRequestGuard
@@ -40,6 +44,7 @@ class DoubleSpinBox(NoWheelMixin, W.QDoubleSpinBox):
 class Bus(C.QObject):
     done=C.Signal(object,object,object)
     scan_event=C.Signal(object)
+    health_event=C.Signal(str,str)
 
 
 def button(text,callback):
@@ -90,11 +95,20 @@ def secret():
 
 
 class MainWindow(W.QMainWindow):
-    def __init__(self):
+    def __init__(self, startup=False):
         super().__init__()
         self.setWindowTitle(f'Face Access Control {__version__}')
         self.resize(1150,840)
         self.config=load_config()
+        if 'controller_id' not in self.config:
+            self.config['controller_id']=str(uuid.uuid4())
+            self.config['controller_name']=socket.gethostname()
+            if startup: save_config(self.config)
+        self.booting=startup
+        self.boot_started=time.monotonic()
+        self.boot_checks_done=False
+        self.health_busy=False
+        self.health_due=0.0
         self.db=None
         self.service=None
         self.permissions=set()
@@ -115,6 +129,7 @@ class MainWindow(W.QMainWindow):
         self.bus=Bus(self)
         self.bus.done.connect(self._done)
         self.bus.scan_event.connect(self.show_scan_event)
+        self.bus.health_event.connect(self.show_health_event)
         APP_DIR.mkdir(parents=True,exist_ok=True)
         self.logger=logging.getLogger('accesscontrol')
         self.logger.setLevel(logging.INFO)
@@ -162,8 +177,75 @@ class MainWindow(W.QMainWindow):
         self.reset_timer.timeout.connect(self.reset_controller)
         self.log(f'Uruchomiono Face Access Control {__version__}. Powiadomienia są symulowane.','technical')
         self.apply_permissions()
-        self.tabs.setCurrentIndex(2)
-        C.QTimer.singleShot(0,self.auto_connect)
+        self.tabs.setCurrentIndex(3)
+        if self.booting:
+            C.QTimer.singleShot(0,self.begin_boot)
+
+    @C.Slot(str,str)
+    def show_health_event(self, message, kind):
+        self.log(label(message),kind)
+
+    def begin_boot(self):
+        self.log('BOOT: rozpoczęcie autotestu systemu (minimum 10 sekund).','info')
+        def done(result):
+            self.db=result['db']
+            self.service=result['service']
+            self.devices=result['devices']
+            if self.db:
+                self.settings=dict(self.db.cache['settings'])
+                self.connection_label.setText('SQL online' if self.db.online else 'SQL offline — karta SD')
+            for combo in (self.camera_a,self.camera_b):
+                combo.clear()
+                for device in self.devices: combo.addItem(device['name'],device['identifier'])
+            for combo,device in zip((self.camera_a,self.camera_b),self.config.get('cameras',[])):
+                combo.setCurrentIndex(combo.findData(device['identifier']))
+            self.boot_checks_done=True
+            self.refresh()
+        password=self.password.text()
+        self.run(lambda:boot_system(dict(self.config),password,self.bus.health_event.emit),done)
+
+    def finish_boot_if_ready(self):
+        if not self.booting or not self.boot_checks_done or self.busy or time.monotonic()-self.boot_started<10:
+            return
+        self.booting=False
+        self.log('BOOT zakończony. Szczegóły sprawdzeń powyżej.','info')
+        self.apply_permissions()
+        self.tabs.setCurrentIndex(0)
+        if not self.service:
+            self.display('Wymagana konfiguracja','#facc15')
+
+    def change_simulation(self):
+        if self.busy or (self.service and self.service.pending): return
+        self.config.update({key:field.isChecked() for key,field in self.simulation_fields.items()})
+        self.config['sd_capacity_mb']=self.sd_capacity.value()
+        save_config(self.config)
+        if isinstance(self.db,ResilientDatabase):
+            db=self.db;cfg=dict(self.config)
+            def work():
+                db.card.capacity=cfg['sd_capacity_mb']*1024*1024
+                db.set_flags(cfg)
+                return db.health()
+            self.run(work,lambda _:self.refresh())
+        else:
+            self.log('Zapisano ustawienia symulacji. Zostaną sprawdzone przy połączeniu lub następnym starcie.','info')
+
+    def poll_backend(self):
+        if self.booting or self.health_busy or self.busy or not isinstance(self.db,ResilientDatabase) or time.monotonic()<self.health_due:
+            return
+        db=self.db
+        self.health_busy=True
+        self.health_due=time.monotonic()+10
+        def work():
+            try: return db.health()
+            finally: self.health_busy=False
+        def done(online):
+            self.connection_label.setText('SQL online' if online else 'SQL offline — karta SD')
+            try:
+                status=db.card.status()
+                self.sd_status.setText(f"Karta SD: {status['percent']:.1f}% z {status['capacity']//(1024*1024)} MB | {db.card.root}")
+            except OSError as exc:
+                self.sd_status.setText(str(exc))
+        self.run(work,done,exclusive=False)
 
     def auto_connect(self):
         if self.db is not None or self.busy:
@@ -207,7 +289,9 @@ class MainWindow(W.QMainWindow):
             if self.password.text():
                 message=message.replace(self.password.text(),'[redacted]')
             self.log(message,'error')
-            if exclusive:
+            if self.booting:
+                self.boot_checks_done=True
+            elif exclusive:
                 self.display('Błąd — dostęp zablokowany','#ef4444')
                 W.QMessageBox.warning(self,'Operacja nie powiodła się',message)
         elif callback:
@@ -394,6 +478,30 @@ class MainWindow(W.QMainWindow):
         form.addRow(button('Przywróć domyślne',self.restore_default_settings))
         form.addRow(button('Usuń historię starszą niż okres retencji',self.apply_retention))
         body.addWidget(self.settings_group)
+        self.simulation_group=W.QGroupBox('Wirtualna karta SD i symulacje awarii')
+        simulation_layout=W.QFormLayout(self.simulation_group)
+        self.sd_capacity=SpinBox()
+        self.sd_capacity.setRange(1,1024)
+        self.sd_capacity.setValue(int(self.config.get('sd_capacity_mb',64)))
+        simulation_layout.addRow('Pojemność karty SD (MB)',self.sd_capacity)
+        self.simulation_fields={}
+        for key,title in [('simulate_db_failure','Symuluj awarię bazy SQL'),
+                          ('simulate_sd_failure','Symuluj awarię karty SD'),
+                          ('simulate_sd_full','Symuluj przepełnienie karty SD'),
+                          ('simulate_controller_offline','Symuluj manipulator offline ponad 24 h (monitor przy bazie)')]:
+            field=W.QCheckBox(title)
+            field.setChecked(bool(self.config.get(key,False)))
+            self.simulation_fields[key]=field
+            simulation_layout.addRow(field)
+            field.toggled.connect(self.change_simulation)
+        self.sd_capacity.editingFinished.connect(self.change_simulation)
+        self.sd_status=W.QLabel('Karta SD: oczekiwanie na sprawdzenie')
+        self.sd_status.setWordWrap(True)
+        simulation_layout.addRow(self.sd_status)
+        note=W.QLabel('Czyszczenie od 90%: tylko logi potwierdzone w SQL. Niewysłane wpisy pozostają na karcie. Brak miejsca i brak SQL blokują wejścia. Powiadomienia są symulowane.')
+        note.setWordWrap(True)
+        simulation_layout.addRow(note)
+        body.addWidget(self.simulation_group)
         scroll.setWidget(contents)
         layout.addWidget(scroll)
         self.tabs.addTab(self.configuration,'3 · Konfiguracja')
@@ -437,13 +545,13 @@ class MainWindow(W.QMainWindow):
         pending=bool(self.service and self.service.pending)
         self.accounts.setEnabled(not self.busy and not pending)
         self.refresh_button.setEnabled(bool(self.db) and not self.busy)
-        self.scan_button.setEnabled(bool(self.db))  # Count presses even while a scan/PIN is pending.
+        self.scan_button.setEnabled(bool(self.db) and not self.booting)  # Count presses even while a scan/PIN is pending.
         self.pin_panel.setEnabled(not self.busy)
         self.cancel_button.setEnabled(bool(self.service and (pending or self.service.active_attempt)))
         self.management.setEnabled(not self.busy)
         self.tabs.setTabEnabled(1,bool(self.permissions-{'diagnostics.view','settings.manage'}))
         self.tabs.setTabEnabled(2,bootstrap or 'settings.manage' in self.permissions)
-        self.tabs.setTabEnabled(3,bootstrap or 'diagnostics.view' in self.permissions)
+        self.tabs.setTabEnabled(3,self.booting or bootstrap or 'diagnostics.view' in self.permissions)
         if not self.tabs.isTabEnabled(self.tabs.currentIndex()):
             self.tabs.setCurrentIndex(0)
         for control,permission in self.actions.items():
@@ -454,8 +562,13 @@ class MainWindow(W.QMainWindow):
         allowed=(bootstrap or 'settings.manage' in self.permissions) and not self.busy and not pending
         self.config_group.setEnabled(allowed)
         self.camera_group.setEnabled(allowed)
-        self.settings_group.setEnabled(not bootstrap and allowed)
-        self.terminal.setVisible(bootstrap or 'diagnostics.view' in self.permissions)
+        offline=isinstance(self.db,ResilientDatabase) and not self.db.online
+        self.settings_group.setEnabled(not bootstrap and allowed and not offline)
+        self.simulation_group.setEnabled(allowed and not self.booting)
+        if offline:
+            for control in self.actions: control.setEnabled(False)
+        if self.booting: self.tabs.setCurrentIndex(3)
+        self.terminal.setVisible(self.booting or bootstrap or 'diagnostics.view' in self.permissions)
         self.start_camera_button.setEnabled(bool(self.db) and allowed)
         if pending and not self.busy:
             C.QTimer.singleShot(0,self.focus_pending_pin)
@@ -473,15 +586,15 @@ class MainWindow(W.QMainWindow):
 
     def connect_db(self,initialize=False):
         cfg=self.config_values()
-        db=Database(cfg,self.password.text())
+        sql=Database(cfg,self.password.text())
+        db=ResilientDatabase(sql,cfg,self.bus.health_event.emit)
         op=self.operator
         create=self.create_db.isChecked()
         def work():
             if initialize:
-                db.initialize(op,create)
-            db.test()
+                sql.initialize(op,create)
+            db.health()
             db.settings()
-            db.expire_stale_attempts()
             return db
         def done(database):
             if self.service:
@@ -498,7 +611,7 @@ class MainWindow(W.QMainWindow):
                 except Exception as exc:
                     self.log('Nie udało się zapisać hasła: '+str(exc),'error')
             self.connection_label.setText(f"Połączono: {cfg['database']}")
-            self.log('Połączono z bazą; schemat zainicjalizowany.' if initialize else 'Połączono z bazą.','success')
+            self.log('SQL online.' if db.online else 'SQL offline — lokalna kopia na SD.','success' if db.online else 'info')
             self.refresh()
         self.run(work,done)
 
@@ -814,7 +927,7 @@ class MainWindow(W.QMainWindow):
             self.display('Naciśnij, aby rozpocząć\nlub użyj spacji','#94a3b8')
 
     def scan(self):
-        if not self.service or not self.db or W.QApplication.activeModalWidget():
+        if self.booting or not self.service or not self.db or W.QApplication.activeModalWidget():
             return
         if self.start_guard.press():
             db=self.db
@@ -894,6 +1007,8 @@ class MainWindow(W.QMainWindow):
         self.run(record,recorded,exclusive=False)
 
     def tick(self):
+        self.finish_boot_if_ready()
+        self.poll_backend()
         self.poll_power()
         if not self.service:
             return
@@ -945,7 +1060,7 @@ def main():
     if not instance_lock.tryLock(100):
         W.QMessageBox.information(None,'Face Access Control','Aplikacja jest już uruchomiona.')
         return 1
-    window=MainWindow()
+    window=MainWindow(startup='--smoke-test' not in sys.argv)
     window.show()
     if '--smoke-test' in sys.argv:
         C.QTimer.singleShot(750,app.quit)

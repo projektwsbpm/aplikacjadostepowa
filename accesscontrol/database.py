@@ -1,5 +1,7 @@
 """SQL Server persistence and authorization. Every write uses a transaction."""
 import json
+import base64
+from datetime import datetime
 import re
 import numpy as np
 from contextlib import contextmanager
@@ -96,6 +98,7 @@ class Database:
                 if cur.execute('SELECT COUNT(*) FROM dbo.operators').fetchval():
                     self.authorize(cur, operator, 'settings.manage')
             cur.execute(resource_path('sql/001_schema.sql').read_text(encoding='utf-8'))
+            cur.execute(resource_path('sql/002_edge.sql').read_text(encoding='utf-8'))
             for code, description in PERMISSIONS.items():
                 cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)', code, code, description)
             builtin = {'Administrator': list(PERMISSIONS), 'Reception': ['users.view','history.view'],
@@ -451,3 +454,104 @@ class Database:
                 SET NOCOUNT OFF; SELECT @count;""",-years).fetchval()
             self.event(cur,'history_retention_applied',{'years':years,'attempts_removed':count},operator)
             return count
+
+    def ensure_edge_schema(self):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.Schema')
+            cur.execute(resource_path('sql/002_edge.sql').read_text(encoding='utf-8'))
+
+    def offline_snapshot(self):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.Credentials')
+            settings=cur.execute('SELECT TOP(1) id,settings_json FROM dbo.settings_revisions ORDER BY id DESC').fetchone()
+            if not settings:
+                raise RuntimeError('Initialize the database first.')
+            templates=rows(cur.execute("SELECT f.user_id,f.model_identifier,f.embedding,f.embedding_dimension,u.status FROM dbo.face_templates f JOIN dbo.users u ON u.id=f.user_id WHERE u.status<>'deleted'"))
+            for template in templates:
+                template['embedding']=base64.b64encode(bytes(template['embedding'])).decode('ascii')
+            current_settings={**DEFAULT_SETTINGS,**json.loads(settings[1])}
+            return dict(revision=settings[0],settings=current_settings,
+                users=rows(cur.execute("SELECT u.id,u.first_name,u.last_name,u.status,c.pin_verifier FROM dbo.users u LEFT JOIN dbo.user_credentials c ON c.user_id=u.id WHERE u.status<>'deleted'")),
+                templates=templates,
+                operators=rows(cur.execute('SELECT o.id,o.login,o.display_name,o.role_id,r.name AS role_name FROM dbo.operators o JOIN dbo.roles r ON r.id=o.role_id WHERE o.is_active=1')),
+                permissions=rows(cur.execute('SELECT o.id AS operator_id,p.code FROM dbo.operators o JOIN dbo.role_permissions rp ON rp.role_id=o.role_id JOIN dbo.permissions p ON p.id=rp.permission_id WHERE o.is_active=1')),
+                roles=rows(cur.execute('SELECT id,name,is_builtin FROM dbo.roles')),
+                role_codes=rows(cur.execute('SELECT rp.role_id,p.code FROM dbo.role_permissions rp JOIN dbo.permissions p ON p.id=rp.permission_id')),
+                cameras=rows(cur.execute('SELECT id,name,device_identifier FROM dbo.cameras WHERE is_enabled=1')),
+                recent_pin=rows(cur.execute("SELECT COALESCE(CONVERT(varchar(36),e.record_id),'sql-'+CONVERT(varchar(30),a.id)) AS record_id,a.finished_at,a.decision FROM dbo.access_attempts a LEFT JOIN dbo.edge_records e ON e.sql_id=a.id AND e.record_type='attempt' WHERE a.method='pin' AND a.decision IN ('granted','denied') AND a.finished_at>=DATEADD(second,?,SYSUTCDATETIME())",-int(current_settings['pin_failure_window_seconds']))))
+
+    def import_edge_record(self, record, validate_current=False, pin=None):
+        """One transaction per UUID/version; a lost acknowledgement is safe to retry."""
+        def stamp(value):
+            return datetime.fromisoformat(value).replace(tzinfo=None) if value else None
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.EdgeImport')
+            prior=cur.execute('SELECT record_version,sql_id,outcome,reason FROM dbo.edge_records WHERE record_id=?',record['id']).fetchone()
+            version=record.get('version',1)
+            if prior and prior[0]>=version:
+                return prior[2],prior[3]
+            if record['type']=='event':
+                eid=self.event(cur,record['kind'],record.get('details',{}),
+                    camera=record.get('camera'),severity=record.get('severity','info'),recipients=record.get('recipients',()))
+                cur.execute('UPDATE dbo.system_events SET created_at=? WHERE id=?',stamp(record['created_at']),eid)
+                cur.execute('INSERT dbo.edge_records VALUES (?,?,?, ?,NULL,NULL)',record['id'],'event',version,eid)
+                return None,None
+            self.lock(cur,'FaceAccessControl.Credentials')
+            outcome,reason=record['decision'],record.get('reason')
+            uid=record.get('user_id')
+            if validate_current and uid is not None and outcome in ('granted','pending'):
+                status=cur.execute('SELECT status FROM dbo.users WHERE id=?',uid).fetchval()
+                if status!='active':
+                    outcome,reason='denied','person_no_longer_active'
+                elif pin is not None:
+                    encoded=cur.execute('SELECT pin_verifier FROM dbo.user_credentials WHERE user_id=?',uid).fetchval()
+                    if not encoded or not verify_pin(encoded,pin):
+                        outcome,reason='denied','invalid_pin'
+            if outcome!='pending' and not record.get('finished_at'):
+                record=dict(record,finished_at=datetime.utcnow().isoformat())
+            if prior:
+                aid=prior[1]
+                cur.execute('UPDATE dbo.access_attempts SET finished_at=?,user_id=?,method=?,decision=?,reason_code=? WHERE id=?',
+                    stamp(record.get('finished_at')),uid,record['method'],outcome,reason,aid)
+                cur.execute('UPDATE dbo.edge_records SET record_version=?,outcome=?,reason=? WHERE record_id=?',version,outcome,reason,record['id'])
+            else:
+                aid=cur.execute('INSERT dbo.access_attempts(started_at,finished_at,user_id,method,decision,reason_code,settings_revision_id) OUTPUT INSERTED.id VALUES (?,?,?,?,?,?,?)',
+                    stamp(record['started_at']),stamp(record.get('finished_at')),uid,record['method'],outcome,reason,record['revision']).fetchval()
+                cur.execute('INSERT dbo.edge_records VALUES (?,?,?,?,?,?)',record['id'],'attempt',version,aid,outcome,reason)
+            previous=prior[0] if prior else -1
+            for event in record.get('events',[]):
+                if event['version']<=previous:
+                    continue
+                kind=event['kind']; details=dict(event.get('details',{})); recipients=event.get('recipients',())
+                if event['version']==version and kind.startswith('access_') and kind!='access_started':
+                    kind='access_'+outcome; details['reason']=reason
+                    if outcome!='granted': recipients=()
+                eid=self.event(cur,kind,details,user=uid,attempt=aid,
+                    severity='warning' if kind in ('access_denied','access_error') else event.get('severity','info'),recipients=recipients)
+                cur.execute('UPDATE dbo.system_events SET created_at=? WHERE id=?',stamp(event['created_at']),eid)
+            if previous<1 and version>=1:
+                for obs in record.get('observations',[]):
+                    cur.execute('INSERT dbo.camera_observations(access_attempt_id,camera_id,candidate_user_id,match_score,face_count,result_code) VALUES (?,?,?,?,?,?)',
+                        aid,obs['camera_id'],obs.get('user_id'),obs.get('cosine'),obs.get('face_count',0),obs['result'])
+            return outcome,reason
+
+    def heartbeat(self, controller_id, name, simulated=False):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.Heartbeat')
+            cur.execute("UPDATE dbo.controller_heartbeats SET name=?,last_seen_at=SYSUTCDATETIME(),simulated_offline=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_heartbeats(controller_id,name,last_seen_at,simulated_offline) VALUES (?,?,SYSUTCDATETIME(),?)",
+                        name,simulated,controller_id,controller_id,name,simulated)
+
+    def check_controller_heartbeats(self):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.Heartbeat')
+            result=rows(cur.execute("SELECT controller_id,name,last_seen_at,simulated_offline,alert_active,CASE WHEN simulated_offline=1 OR last_seen_at<DATEADD(hour,-24,SYSUTCDATETIME()) THEN 1 ELSE 0 END AS offline FROM dbo.controller_heartbeats"))
+            for row in result:
+                offline=bool(row['offline'])
+                if offline!=bool(row['alert_active']):
+                    kind='controller_offline' if offline else 'controller_restored'
+                    self.event(cur,kind,{'controller':row['name'],'controller_id':str(row['controller_id']),
+                        'simulated':bool(row['simulated_offline']),'threshold_hours':24},
+                        severity='error' if offline else 'info',recipients=('client','service'))
+                    cur.execute('UPDATE dbo.controller_heartbeats SET alert_active=? WHERE controller_id=?',offline,row['controller_id'])
+                    row['transition']=kind
+            return result

@@ -1,0 +1,329 @@
+"""SQL-first storage with authenticated offline credentials and durable entry journal."""
+import base64
+import copy
+import hashlib
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+import pyodbc
+from .config import APP_DIR
+from .sd_card import VirtualSD, CardError, CardFull
+from .rules import verify_pin
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class ResilientDatabase:
+    def __init__(self, sql, config, notify=None, card=None):
+        self.sql=sql
+        self.config=dict(config)
+        identity=hashlib.sha256((config.get('server','').casefold()+'|'+config.get('database','').casefold()).encode()).hexdigest()
+        self.card=card or VirtualSD(APP_DIR/'virtual_sd'/identity[:16],identity,int(config.get('sd_capacity_mb',64))*1024*1024)
+        self.notify=notify or (lambda *args:None)
+        self.online=False
+        self.cache=None
+        self.attempts={}
+        self.alerts=[]
+        self.states={}
+        self.lock=threading.RLock()
+        self.last_probe=0.0
+        self.schema_ready=False
+        self.set_flags(config,initial=True)
+
+    def set_flags(self, config, initial=False):
+        with self.lock:
+            self.config.update(config)
+            self.simulate_db=bool(self.config.get('simulate_db_failure'))
+            self.card.failed=bool(self.config.get('simulate_sd_failure'))
+            self.card.full=bool(self.config.get('simulate_sd_full'))
+            for key,active in [('sd_unavailable',self.card.failed),('sd_full',self.card.full),
+                               ('controller_simulated_offline',bool(self.config.get('simulate_controller_offline')))]:
+                self._state(key,active)
+            if self.simulate_db:
+                self.online=False
+                self._state('database_offline',True)
+            self.last_probe=0.0
+
+    def _state(self, key, active):
+        previous=self.states.get(key,False)
+        self.states[key]=active
+        if previous==active:
+            return
+        kind=key if active else key+'_restored'
+        self.notify(kind,'error' if active else 'success')
+        self.alerts.append(dict(id=str(uuid.uuid4()),type='event',version=1,kind=kind,
+            created_at=utcnow(),severity='warning' if active else 'info',details={'simulation':key=='controller_simulated_offline' or self.simulate_db or self.card.failed or self.card.full},recipients=['client','service']))
+
+    def _down(self):
+        self.online=False
+        self._state('database_offline',True)
+
+    @staticmethod
+    def _connection_error(exc):
+        return isinstance(exc,(pyodbc.Error,ConnectionError,TimeoutError))
+
+    def refresh_source(self, force=False):
+        with self.lock:
+            if not force and time.monotonic()-self.last_probe<5:
+                if not self.online: self._require_cache()
+                return
+            self.last_probe=time.monotonic()
+            if not self.simulate_db:
+                try:
+                    if not self.schema_ready:
+                        self.sql.ensure_edge_schema();self.schema_ready=True
+                    snapshot=self.sql.offline_snapshot()
+                except Exception as exc:
+                    if not self._connection_error(exc): raise
+                    self._down()
+                else:
+                    self.online=True
+                    self._state('database_offline',False)
+                    self.cache=snapshot
+                    try:
+                        self.card.save_users(snapshot)
+                        self._state('sd_unavailable',False)
+                    except CardFull:
+                        self._state('sd_full',True)
+                    except OSError:
+                        self._state('sd_unavailable',True)
+            else:
+                self._down()
+            if not self.online:
+                self._require_cache()
+            self.maintenance(sync=self.online)
+
+    def _require_cache(self):
+        # Do not keep granting from RAM after an SD failure.
+        self.cache=self.card.load_users()
+        return self.cache
+
+    def maintenance(self, sync=True):
+        with self.lock:
+            if self.online and sync:
+                try:
+                    for record in self.card.records(pending_only=True):
+                        # A persisted pending session cannot be resumed after a restart.
+                        if record['type']=='attempt' and record['decision']=='pending' and record['id'] not in self.attempts:
+                            record.update(decision='error',reason='interrupted',finished_at=utcnow(),version=record['version']+1)
+                            self._add_event(record,'access_error',{'reason':'interrupted'})
+                        self.sql.import_edge_record(record)
+                        self.card.acknowledge(record)
+                except Exception as exc:
+                    if self._connection_error(exc): self._down()
+                    elif isinstance(exc,OSError): self._state('sd_unavailable',True)
+                    else: raise
+            try:
+                cleaned=self.card.cleanup()
+                status=self.card.status()
+                self._state('sd_unavailable',False)
+                self._state('sd_full',status['free']<=0)
+                self._state('offline_storage_90',not self.online and status['percent']>=90)
+                if cleaned: self.notify('sd_cleaned','info')
+            except OSError:
+                self._state('sd_unavailable',True)
+            for record in list(self.alerts):
+                try:
+                    if self.online:
+                        self.sql.import_edge_record(record)
+                    else:
+                        self.card.write_record(record)
+                except Exception as exc:
+                    if self._connection_error(exc): self._down()
+                    elif not isinstance(exc,OSError): raise
+                    break
+                self.alerts.remove(record)
+
+    def health(self):
+        with self.lock:
+            try:
+                self.refresh_source(force=True)
+                if self.online:
+                    self.sql.heartbeat(self.config['controller_id'],self.config.get('controller_name','Manipulator'),bool(self.config.get('simulate_controller_offline')))
+            except Exception as exc:
+                if self._connection_error(exc): self._down()
+                else: raise
+            return self.online
+
+    def _snapshot(self):
+        if self.cache is None: self.refresh_source(force=True)
+        if not self.online: self._require_cache()
+        return self.cache
+
+    def settings(self):
+        with self.lock:
+            self.refresh_source()
+            data=self._snapshot()
+            return data['revision'],dict(data['settings'])
+
+    def templates(self, model):
+        with self.lock:
+            return [dict(t,embedding=base64.b64decode(t['embedding'])) for t in self._snapshot()['templates'] if t['model_identifier']==model]
+
+    def operators(self): return copy.deepcopy(self._snapshot()['operators'])
+    def permissions(self, operator): return {r['code'] for r in self._snapshot()['permissions'] if r['operator_id']==operator}
+    def roles(self): return copy.deepcopy(self._snapshot()['roles'])
+    def role_codes(self, role): return {r['code'] for r in self._snapshot()['role_codes'] if r['role_id']==role}
+
+    def _authorize(self, operator, code):
+        if code not in self.permissions(operator): raise PermissionError('Brak uprawnienia: '+code)
+
+    def people(self, operator):
+        self._authorize(operator,'users.view')
+        return [{k:u[k] for k in ('id','first_name','last_name','status')} for u in self._snapshot()['users']]
+
+    def history(self, operator):
+        self._authorize(operator,'history.view')
+        if self.online: return self._admin('history',operator)
+        users={u['id']:u for u in self._snapshot()['users']}
+        return [dict(id=r['id'],started_at=r['started_at'],first_name=users.get(r.get('user_id'),{}).get('first_name'),
+            last_name=users.get(r.get('user_id'),{}).get('last_name'),method=r['method'],decision=r['decision'],reason_code=r.get('reason'))
+            for r in sorted(self.card.records(),key=lambda r:r.get('started_at',''),reverse=True) if r['type']=='attempt'][:500]
+
+    def events(self, operator):
+        self._authorize(operator,'diagnostics.view')
+        if self.online: return self._admin('events',operator)
+        return []  # Current offline events are emitted directly into diagnostics.
+
+    def register_cameras(self, operator, devices):
+        self._authorize(operator,'settings.manage')
+        if self.online: return self._admin('register_cameras',operator,devices)
+        known={c['device_identifier']:c for c in self._snapshot()['cameras']}
+        if any(d['identifier'] not in known for d in devices):
+            raise CardError('Nowe kamery wymagają połączenia z bazą.')
+        return [dict(d,id=known[d['identifier']]['id']) for d in devices]
+
+    def _admin(self, method, *args, **kwargs):
+        with self.lock:
+            if not self.online or self.simulate_db:
+                raise ConnectionError('Operacja zarządzania wymaga połączenia z bazą SQL.')
+            try:
+                result=getattr(self.sql,method)(*args,**kwargs)
+            except Exception as exc:
+                if self._connection_error(exc): self._down()
+                raise
+            if method.startswith(('save_','change_','delete_','enroll','register_')):
+                self.refresh_source(force=True)
+            return result
+
+    def __getattr__(self, name):
+        if name.startswith('_'): raise AttributeError(name)
+        return lambda *args,**kwargs:self._admin(name,*args,**kwargs)
+
+    @staticmethod
+    def _add_event(record, kind, details=None, recipients=(), severity='info'):
+        record.setdefault('events',[]).append(dict(version=record['version'],kind=kind,details=details or {},
+            recipients=list(recipients),severity=severity,created_at=utcnow()))
+
+    def _persist_attempt(self, record, pin=None):
+        with self.lock:
+            if self.online and not self.simulate_db:
+                try:
+                    result=self.sql.import_edge_record(record,validate_current=True,pin=pin)
+                except Exception as exc:
+                    if not self._connection_error(exc): raise
+                    self._down()
+                else:
+                    record['decision'],record['reason']=result
+                    try: self.card.acknowledge(record)
+                    except OSError: pass
+                    return result
+            self._require_cache()
+            if record.get('user_id') is not None and record['decision'] in ('pending','granted'):
+                person=next((u for u in self.cache['users'] if u['id']==record['user_id']),None)
+                if not person or person['status']!='active':
+                    record.update(decision='denied',reason='person_no_longer_active')
+            try:
+                self.card.write_record(record)
+            except OSError:
+                self._state('sd_write_failed',True)
+                raise CardError('Brak SQL i możliwości zapisu na SD — dostęp zablokowany.')
+            self._state('sd_write_failed',False)
+            self.maintenance(sync=False)
+            return record['decision'],record.get('reason')
+
+    def start_attempt(self, method, revision):
+        with self.lock:
+            self.refresh_source(force=True)
+            record=dict(id=str(uuid.uuid4()),type='attempt',version=0,method=method,revision=revision,
+                started_at=utcnow(),finished_at=None,decision='pending',reason=None,user_id=None,observations=[])
+            self._add_event(record,'access_started',{'method':method})
+            self._persist_attempt(record)
+            self.attempts[record['id']]=record
+            return record['id']
+
+    def finish_attempt(self, aid, decision, observations=()):
+        with self.lock:
+            record=self.attempts[aid]
+            if record['decision']!='pending': raise ValueError('Attempt is no longer pending.')
+            record=copy.deepcopy(record)
+            record.update(version=record['version']+1,decision=decision.outcome,reason=decision.reason,user_id=decision.user_id,
+                finished_at=None if decision.outcome=='pending' else utcnow(),observations=list(observations))
+            if decision.outcome=='pending': record['method']='face_pin'
+            self._add_event(record,'access_'+decision.outcome,{'reason':decision.reason})
+            for obs in observations:
+                if 'antispoof' in obs: self._add_event(record,'antispoof_checked',obs['antispoof'])
+            if decision.reason=='camera_check_pin':
+                self._add_event(record,'camera_quality_check_requested',{'reason':'low_match_score'},('service','client'),'warning')
+            result=self._persist_attempt(record)
+            self.attempts[aid]=record
+            return result
+
+    def submit_pin(self, aid, pin, settings):
+        with self.lock:
+            self.refresh_source(force=True)
+            record=copy.deepcopy(self.attempts[aid])
+            if record['decision']!='pending' or record['method'] not in ('pin','face_pin'):
+                raise ValueError('Start a new entry attempt.')
+            person=None
+            if re.fullmatch(r'[0-9]{4,8}',pin):
+                person=next((u for u in self._snapshot()['users'] if u.get('pin_verifier') and verify_pin(u['pin_verifier'],pin)),None)
+            granted=bool(person and person['status']=='active' and (record['method']=='pin' or person['id']==record['user_id']))
+            prior=record['reason']
+            uid=record['user_id'] if record['method']=='face_pin' else (person['id'] if person else None)
+            reason='pin_match' if granted else ('blocked_person' if person and person['status']!='active' else 'invalid_pin')
+            record.update(version=record['version']+1,user_id=uid,decision='granted' if granted else 'denied',reason=reason,finished_at=utcnow())
+            self._add_event(record,'access_'+record['decision'],{'reason':reason,'method':record['method']},
+                            ('administrator',) if granted and prior=='camera_check_pin' else ())
+            if record['method']=='pin' and not granted:
+                recent={r['record_id']:r for r in self.cache.get('recent_pin',[])}
+                try: local=self.card.records()
+                except OSError: local=[]
+                for r in local+list(self.attempts.values()):
+                    if r['type']=='attempt' and r['method']=='pin' and r.get('finished_at'):
+                        recent[r['id']]=dict(record_id=r['id'],finished_at=r['finished_at'],decision=r['decision'])
+                cutoff=time.time()-settings['pin_failure_window_seconds']
+                sequence=sorted((r for r in recent.values() if datetime.fromisoformat(str(r['finished_at'])).replace(tzinfo=timezone.utc).timestamp()>=cutoff),key=lambda r:str(r['finished_at']))
+                failures=0
+                for item in sequence:
+                    failures=0 if item['decision']=='granted' else failures+1
+                failures+=1
+                if failures % int(settings['pin_failure_limit'])==0:
+                    self._add_event(record,'pin_failure_limit',{'failures':failures},('security',),'error')
+            result=self._persist_attempt(record,pin=pin)
+            self.attempts[aid]=record
+            return result
+
+    def record_event(self, kind, details, recipients=(), camera=None):
+        record=dict(id=str(uuid.uuid4()),type='event',version=1,kind=kind,details=details,camera=camera,
+            severity='warning' if recipients else 'info',recipients=list(recipients),created_at=utcnow())
+        with self.lock:
+            if self.online and not self.simulate_db:
+                try: self.sql.import_edge_record(record);return
+                except Exception as exc:
+                    if not self._connection_error(exc): raise
+                    self._down()
+            self.card.write_record(record)
+
+    def record_power_event(self, kind, observed_at):
+        self.record_event(kind,{'observed_at':observed_at},('client','service'))
+
+    def record_start_spam(self):
+        self.record_event('login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30},('security',))
+
+    def camera_event(self, camera, kind, details, recipients=()):
+        self.record_event(kind,details,recipients,camera)

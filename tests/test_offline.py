@@ -73,6 +73,8 @@ def test_offline_restart_sync_and_both_storage_failures(tmp_path):
     aid2=restarted.start_attempt('face',1)
     assert restarted.finish_attempt(aid2,Decision('granted','face_match',1))[0]=='granted'
     restarted.set_flags({'simulate_db_failure':True})
+    assert restarted.health() is False
+    assert restarted.health() is False
     with pytest.raises(CardError): restarted.start_attempt('face',1)
 
 

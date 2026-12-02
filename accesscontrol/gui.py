@@ -20,6 +20,7 @@ from .input_guard import StartRequestGuard
 from .power import PowerMonitor, read_ac_power
 from datetime import datetime, timezone
 from .controller_widgets import StatusRing, CameraSymbols
+from .event_history import EventHistoryDialog
 from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
 
 
@@ -106,6 +107,7 @@ class MainWindow(W.QMainWindow):
             if startup: save_config(self.config)
         self.booting=startup
         self.boot_started=time.monotonic()
+        self.session_started_at=datetime.now(timezone.utc).replace(tzinfo=None)
         self.boot_checks_done=False
         self.health_busy=False
         self.health_due=0.0
@@ -511,7 +513,9 @@ class MainWindow(W.QMainWindow):
         self.diagnostics=W.QWidget()
         layout=W.QVBoxLayout(self.diagnostics)
         header=W.QHBoxLayout()
-        header.addWidget(W.QLabel('Dziennik diagnostyczny — powiadomienia są SYMULOWANE'))
+        header.addWidget(W.QLabel('Bieżące uruchomienie — powiadomienia są SYMULOWANE'))
+        self.log_history_button=button('Przeglądaj historię logów',self.open_event_history)
+        header.addWidget(self.log_history_button)
         header.addStretch()
         header.addWidget(button('Przewiń na dół',lambda:self.terminal.verticalScrollBar().setValue(self.terminal.verticalScrollBar().maximum())))
         layout.addLayout(header)
@@ -521,6 +525,11 @@ class MainWindow(W.QMainWindow):
         self.terminal.setMinimumHeight(150)
         layout.addWidget(self.terminal,2)
         self.tabs.addTab(self.diagnostics,'4 · Diagnostyka')
+
+    def open_event_history(self):
+        if not self.db or 'diagnostics.view' not in self.permissions:
+            return
+        EventHistoryDialog(self.db,self.operator,self).exec()
 
     @staticmethod
     def table():
@@ -571,6 +580,7 @@ class MainWindow(W.QMainWindow):
         if offline:
             for control in self.actions: control.setEnabled(False)
         if self.booting: self.tabs.setCurrentIndex(3)
+        self.log_history_button.setEnabled(bool(self.db) and 'diagnostics.view' in self.permissions and not self.busy and not self.booting)
         self.terminal.setVisible(self.booting or bootstrap or 'diagnostics.view' in self.permissions)
         self.start_camera_button.setEnabled(bool(self.db) and allowed)
         if pending and not self.busy:
@@ -636,7 +646,7 @@ class MainWindow(W.QMainWindow):
             return dict(role_codes=role_codes,operators=operators,op=op,permissions=perms,settings=settings,
                         people=db.people(op) if 'users.view' in perms else [],
                         history=db.history(op) if 'history.view' in perms else [],
-                        events=db.events(op) if 'diagnostics.view' in perms else [],
+                        events=db.events(op,since=self.session_started_at) if 'diagnostics.view' in perms else [],
                         roles=roles)
         def done(data):
             self.permissions=data['permissions']

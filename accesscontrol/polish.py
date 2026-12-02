@@ -2,6 +2,7 @@
 import json
 
 SETTING_LABELS = {
+    'info':'Informacja','warning':'Ostrzeżenie',
     'antispoof_threshold':'Próg antyspoofingu (wynik modelu 0,50–0,99)',
     'face_grant_threshold':'Próg zatwierdzenia twarzy',
     'face_pin_threshold':'Próg żądania PIN-u',

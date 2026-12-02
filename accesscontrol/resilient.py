@@ -195,9 +195,9 @@ class ResilientDatabase:
             last_name=users.get(r.get('user_id'),{}).get('last_name'),method=r['method'],decision=r['decision'],reason_code=r.get('reason'))
             for r in sorted(self.card.records(),key=lambda r:r.get('started_at',''),reverse=True) if r['type']=='attempt'][:500]
 
-    def events(self, operator):
+    def events(self, operator, **filters):
         self._authorize(operator,'diagnostics.view')
-        if self.online: return self._admin('events',operator)
+        if self.online: return self._admin('events',operator,**filters)
         return []  # Current offline events are emitted directly into diagnostics.
 
     def register_cameras(self, operator, devices):

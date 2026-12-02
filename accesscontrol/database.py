@@ -331,12 +331,28 @@ class Database:
             return rows(cur.execute('''SELECT TOP(500) a.id,a.started_at,u.first_name,u.last_name,a.method,a.decision,a.reason_code
                 FROM dbo.access_attempts a LEFT JOIN dbo.users u ON u.id=a.user_id ORDER BY a.id DESC'''))
 
-    def events(self, operator):
+    def event_types(self, operator):
         with self.transaction() as cur:
             self.authorize(cur,operator,'diagnostics.view')
-            return rows(cur.execute('''SELECT TOP(500) e.id,e.created_at,e.event_type,e.severity,e.subject_user_id,e.details_json,
+            return [r[0] for r in cur.execute('SELECT DISTINCT event_type FROM dbo.system_events ORDER BY event_type').fetchall()]
+
+    def events(self, operator, since=None, until=None, event_types=None, offset=0, limit=500):
+        clauses=[];params=[]
+        if since is not None:
+            clauses.append('e.created_at>=?');params.append(since)
+        if until is not None:
+            clauses.append('e.created_at<?');params.append(until)
+        if event_types is not None:
+            if not event_types: return []
+            clauses.append('e.event_type IN ('+','.join('?' for _ in event_types)+')');params.extend(event_types)
+        where=' WHERE '+' AND '.join(clauses) if clauses else ''
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'diagnostics.view')
+            return rows(cur.execute('''SELECT e.id,e.created_at,e.event_type,e.severity,e.subject_user_id,e.details_json,
                 n.recipient_type,n.status AS notification_status FROM dbo.system_events e
-                LEFT JOIN dbo.notifications n ON n.event_id=e.id ORDER BY e.id DESC,n.id'''))
+                LEFT JOIN dbo.notifications n ON n.event_id=e.id'''+where+
+                ' ORDER BY e.created_at DESC,e.id DESC,n.id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY',
+                *params,max(0,int(offset)),min(1000,max(1,int(limit)))))
 
     def start_attempt(self, method, revision):
         with self.transaction() as cur:

@@ -1,3 +1,7 @@
+# 1.2.1
+
+- Controller zone audit shows the controller name, previous and new zone, and the operator name/login in live diagnostics and history.
+
 # 1.2.0
 
 - Add three access zones, multi-zone user checkboxes and per-controller assignment.

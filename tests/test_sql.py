@@ -18,7 +18,8 @@ def test_sql_end_to_end(tmp_path):
     try:
         db.initialize(create_database=True)
         admin=db.operators()[0]['id']
-        db.initialize(admin)  # Repeated initialization retains data and settings.
+        from accesscontrol.maintenance import initialize_database
+        initialize_database(db.config,db.password,admin)  # Real spawned maintenance on an existing DB.
         db.record_power_event('emergency_power','2026-12-02T08:00:00+00:00')
         db.record_power_event('primary_power_restored','2026-12-02T08:01:00+00:00')
         power_notices=db.read("SELECT e.event_type,n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type IN ('emergency_power','primary_power_restored')")

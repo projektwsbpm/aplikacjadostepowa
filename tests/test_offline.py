@@ -150,3 +150,33 @@ def test_zone_access_offline_multiple_zones_and_pin(tmp_path):
     assert any(e['kind']=='zone_access_alert' and e['recipients']==['security'] for r in card.records() if r['id']==aid for e in r['events'])
     aid=db.start_attempt('pin',1)
     assert db.submit_pin(aid,'5937',DEFAULT_SETTINGS)==('denied','zone_denied')
+
+
+def test_sync_progress_failure_and_retry_keep_unsent_entries(tmp_path):
+    sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key());messages=[]
+    db=ResilientDatabase(sql,{'controller_id':str(uuid.uuid4())},lambda *a:messages.append(a),card)
+    db.health();db.set_flags({'simulate_db_failure':True})
+    for _ in range(3):
+        aid=db.start_attempt('face',1)
+        db.finish_attempt(aid,Decision('granted','face_match',1))
+    original=sql.import_edge_record;count=0
+    def fail_second(record,**kwargs):
+        nonlocal count
+        if record['type']=='attempt':
+            count+=1
+            if count==2:raise ConnectionError('disconnected')
+        return original(record,**kwargs)
+    sql.import_edge_record=fail_second
+    db.set_flags({'simulate_db_failure':False});db.health()
+    sync=[m for m in messages if m[0].startswith('Synchronizacja')]
+    assert any('rozpoczęto' in m[0] for m in sync)
+    assert any('1/3' in m[0] for m in sync)
+    assert any('przerwana' in m[0] and m[1]=='error' for m in sync)
+    assert not any('zakończona' in m[0] for m in sync)
+    assert len([r for r in card.records(True) if r['type']=='attempt'])==2
+    sql.import_edge_record=original
+    messages.clear();db.health()
+    assert any('zakończona: 2' in m[0] and m[1]=='success' for m in messages)
+    messages.clear();db.health()
+    assert not any(m[0].startswith('Synchronizacja') for m in messages)
+    assert len([r for r in sql.records.values() if r['type']=='attempt'])==3

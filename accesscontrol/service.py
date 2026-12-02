@@ -117,7 +117,7 @@ class AccessService:
                     stamp=snapshot.get('timestamp',0)
                     if frame is not None and stamp>timestamps.get(cid,0):
                         timestamps[cid]=stamp
-                        obs=self.engine.observe(frame,cid,templates)
+                        obs=self.engine.observe(frame,cid,templates,settings)
                         inspection=presentation.update(obs,frame,stamp)
                         if inspection:
                             obs['presentation']=dict(camera_id=cid,**inspection)

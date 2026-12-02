@@ -180,7 +180,7 @@ class FaceEngine:
                 raise ValueError('Invalid face embedding')
             return 1,embedding/norm,boxes
 
-    def observe(self, frame, camera_id, templates):
+    def observe(self, frame, camera_id, templates, settings):
         count,embedding,boxes=self.extract_details(frame)
         obs=dict(camera_id=camera_id,face_count=count,result='multiple_faces' if count>1 else 'no_face')
         if embedding is None:
@@ -198,6 +198,12 @@ class FaceEngine:
         obs.update(result='face',user_id=None,score=0.0,box=boxes[0])
         if scores:
             cosine,person=scores[0]
+            obs['alternative_ids'] = [
+                p['user_id'] for s,p in scores[1:]
+                if p['user_id'] != person['user_id']
+                and score_percent(s) >= settings['face_camera_check_threshold']
+                and (score_percent(s) >= settings['face_grant_threshold'] or cosine-s < 0.03)
+            ]
             obs.update(user_id=person['user_id'],status=person['status'],cosine=cosine,score=score_percent(cosine),
                        ambiguous=any(p['user_id']!=person['user_id'] and abs(cosine-s)<0.03 for s,p in scores[1:]))
         return obs

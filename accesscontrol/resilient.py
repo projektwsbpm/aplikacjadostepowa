@@ -326,7 +326,11 @@ class ResilientDatabase:
             record.update(version=record['version']+1,decision=decision.outcome,reason=decision.reason,user_id=decision.user_id,
                 finished_at=None if decision.outcome=='pending' else utcnow(),observations=list(observations))
             if decision.outcome=='pending': record['method']='face_pin'
-            self._add_event(record,'access_'+decision.outcome,{'reason':decision.reason})
+            details = {'reason':decision.reason}
+            if decision.candidate_ids:
+                record['candidate_ids'] = list(decision.candidate_ids)
+                details['candidate_ids'] = record['candidate_ids']
+            self._add_event(record,'access_'+decision.outcome,details)
             for obs in observations:
                 if 'presentation' in obs: self._add_event(record,'presentation_checked',obs['presentation'])
                 if 'antispoof' in obs: self._add_event(record,'antispoof_checked',obs['antispoof'])
@@ -345,9 +349,12 @@ class ResilientDatabase:
             person=None
             if re.fullmatch(r'[0-9]{4,8}',pin):
                 person=next((u for u in self._snapshot()['users'] if u.get('pin_verifier') and verify_pin(u['pin_verifier'],pin)),None)
-            granted=bool(person and person['status']=='active' and (record['method']=='pin' or person['id']==record['user_id']))
+            candidates = record.get('candidate_ids', ()) if record['reason']=='ambiguous_face_pin' else ()
+            granted=bool(person and person['status']=='active' and (record['method']=='pin' or person['id']==record['user_id'] or person['id'] in candidates))
             prior=record['reason']
             uid=record['user_id'] if record['method']=='face_pin' else (person['id'] if person else None)
+            if candidates and person and person['id'] in candidates:
+                uid = person['id']
             reason='pin_match' if granted else ('blocked_person' if person and person['status']!='active' else 'invalid_pin')
             record.update(version=record['version']+1,user_id=uid,decision='granted' if granted else 'denied',reason=reason,finished_at=utcnow())
             self._add_event(record,'access_'+record['decision'],{'reason':reason,'method':record['method']},

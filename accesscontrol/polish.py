@@ -34,7 +34,7 @@ LABELS = {
 
     'zone_access_alert':'Rozpoznany użytkownik bez dostępu do strefy — alert do ochrony',
     'user_id':'Użytkownik',
-    'zone_ids':'Strefy','zone_id':'Strefa','zone_denied':'Brak dostępu do strefy manipulatora','user_zones_changed':'Zmieniono strefy użytkownika','controller_zone_changed':'Zmieniono strefę manipulatora',
+    'controller_zone_unknown':'Brak zapamiętanej strefy manipulatora — dostęp offline zablokowany','zone_ids':'Strefy','zone_id':'Strefa','zone_denied':'Brak dostępu do strefy manipulatora','user_zones_changed':'Zmieniono strefy użytkownika','controller_zone_changed':'Zmieniono strefę manipulatora',
     'info':'Informacja','warning':'Ostrzeżenie',
     'database_offline':'Baza SQL offline — powiadomiono klienta i serwis (symulacja)',
     'database_offline_restored':'Przywrócono połączenie z SQL — powiadomiono klienta i serwis (symulacja)',

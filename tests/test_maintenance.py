@@ -53,3 +53,26 @@ def test_gui_initialization_retains_connection_on_worker_failure(tmp_path,monkey
     assert w.db is previous
     assert 'żądanie inicjalizacji' in w.terminal.toPlainText()
     w.db=None;w.timer.stop();w.close()
+
+
+def test_windows_broken_pipe_after_success(monkeypatch):
+    from accesscontrol import maintenance
+    context=maintenance.multiprocessing.get_context('spawn')
+    class WindowsPipe:
+        finished=False
+        def __init__(self, pipe): self.pipe=pipe
+        def poll(self, timeout=0):
+            if self.finished: raise BrokenPipeError('writer closed')
+            return self.pipe.poll(timeout)
+        def recv(self):
+            message=self.pipe.recv()
+            self.finished=message[0]=='ok'
+            return message
+        def close(self): self.pipe.close()
+    class WindowsContext:
+        def Pipe(self, **kwargs):
+            receiver,sender=context.Pipe(**kwargs)
+            return WindowsPipe(receiver),sender
+        def Process(self, **kwargs): return context.Process(**kwargs)
+    monkeypatch.setattr(maintenance.multiprocessing,'get_context',lambda _:WindowsContext())
+    smoke_test()

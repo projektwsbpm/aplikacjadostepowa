@@ -121,14 +121,20 @@ def configure_capture(cap, requested, fallback=None):
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, target['height'])
         cap.set(cv2.CAP_PROP_FPS, target['fps'])
 
-    apply(mode)
-    ok, frame = cap.read()
     warning = ''
-    if not ok or frame is None:
-        apply(previous if previous.get('width', 0) > 0 else DEFAULT_MODE)
+    try:
+        apply(mode)
         ok, frame = cap.read()
+    except Exception:
+        ok, frame = False, None
+    if not ok or frame is None or not frame.size:
+        try:
+            apply(previous if previous.get('width', 0) > 0 else DEFAULT_MODE)
+            ok, frame = cap.read()
+        except Exception:
+            ok, frame = False, None
         warning = 'Nie udało się zastosować trybu; przywrócono poprzednie parametry.'
-    if not ok or frame is None:
+    if not ok or frame is None or not frame.size:
         raise RuntimeError('Kamera nie zwróciła obrazu po zmianie ani przywróceniu parametrów.')
     actual = read_mode(cap, frame)
     if not warning and (actual['width'] != mode['width'] or actual['height'] != mode['height']
@@ -138,8 +144,11 @@ def configure_capture(cap, requested, fallback=None):
     focus = None
     if requested.get('autofocus') is not None:
         desired = bool(requested['autofocus'])
-        accepted = cap.set(cv2.CAP_PROP_AUTOFOCUS, int(desired))
-        readback = cap.get(cv2.CAP_PROP_AUTOFOCUS)
+        try:
+            accepted = cap.set(cv2.CAP_PROP_AUTOFOCUS, int(desired))
+            readback = cap.get(cv2.CAP_PROP_AUTOFOCUS)
+        except Exception:
+            accepted, readback = False, None
         if accepted and readback in (0, 1) and bool(readback) == desired:
             focus = desired
         else:

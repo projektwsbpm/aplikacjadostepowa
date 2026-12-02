@@ -41,6 +41,13 @@ def test_negotiation_rollback_and_unconfirmed_autofocus():
     actual,focus,warning=configure_capture(Capture(fail_large=True),requested)
     assert actual['width']==640 and actual['fps']==30 and focus is True
     assert 'przywrócono' in warning
+    class ThrowingCapture(Capture):
+        def set(self,key,value):
+            if key==cv2.CAP_PROP_FRAME_WIDTH and value>640:
+                raise cv2.error('Driver rejected mode')
+            return super().set(key,value)
+    actual,_,warning=configure_capture(ThrowingCapture(),requested)
+    assert actual['width']==640 and 'przywrócono' in warning
 
 
 def test_configuration_failure_never_enables_pin_only(monkeypatch):

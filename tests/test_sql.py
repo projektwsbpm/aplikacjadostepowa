@@ -8,7 +8,7 @@ from accesscontrol.config import DEFAULT_SETTINGS
 from accesscontrol.rules import Decision
 
 
-def test_sql_end_to_end():
+def test_sql_end_to_end(tmp_path):
     server=os.getenv('FAC_TEST_SQL_SERVER')
     if not server:
         pytest.skip('Set FAC_TEST_SQL_SERVER to run the disposable SQL Server integration test.')
@@ -36,6 +36,41 @@ def test_sql_end_to_end():
         assert not db.people(admin)
         person=db.save_person(admin,'Test','Person',pin='5937',model='test-model',embedding=template)
         assert len(db.templates('test-model'))==1
+        # Encrypted offline entry, idempotent recovery and independent heartbeat alerts.
+        from cryptography.fernet import Fernet
+        from accesscontrol.sd_card import VirtualSD
+        from accesscontrol.resilient import ResilientDatabase
+        import copy
+        card=VirtualSD(tmp_path/'sd','integration',key=Fernet.generate_key())
+        controller_id=str(uuid.uuid4())
+        edge=ResilientDatabase(db,dict(db.config,controller_id=controller_id),card=card)
+        edge.health()
+        edge.set_flags({'simulate_db_failure':True})
+        entry=edge.start_attempt('face',1)
+        assert edge.finish_attempt(entry,Decision('granted','face_match',person))==('granted','face_match')
+        queued=copy.deepcopy(next(r for r in card.records(True) if r['type']=='attempt'))
+        edge.set_flags({'simulate_db_failure':False});edge.health()
+        db.import_edge_record(queued);db.import_edge_record(queued)
+        assert db.read('SELECT COUNT(*) AS n FROM dbo.edge_records WHERE record_id=?',entry)[0]['n']==1
+        assert db.read('SELECT decision FROM dbo.access_attempts WHERE id=(SELECT sql_id FROM dbo.edge_records WHERE record_id=?)',entry)[0]['decision']=='granted'
+        assert not card.records(True)
+        db.heartbeat(controller_id,'Test controller')
+        with db.transaction() as cur:
+            cur.execute('UPDATE dbo.controller_heartbeats SET last_seen_at=DATEADD(hour,-25,SYSUTCDATETIME()) WHERE controller_id=?',controller_id)
+        assert any(r.get('transition')=='controller_offline' for r in db.check_controller_heartbeats())
+        assert not any(r.get('transition') for r in db.check_controller_heartbeats())
+        db.heartbeat(controller_id,'Test controller')
+        assert any(r.get('transition')=='controller_restored' for r in db.check_controller_heartbeats())
+        db.heartbeat(controller_id,'Test controller',True)
+        assert any(r.get('transition')=='controller_offline' for r in db.check_controller_heartbeats())
+        # Restore the baseline expected by the legacy workflow below.
+        with db.transaction() as cur:
+            eid=cur.execute('SELECT sql_id FROM dbo.edge_records WHERE record_id=?',entry).fetchval()
+            cur.execute('DELETE dbo.notifications WHERE event_id IN (SELECT id FROM dbo.system_events WHERE access_attempt_id=?)',eid)
+            cur.execute('DELETE dbo.system_events WHERE access_attempt_id=?',eid)
+            cur.execute('DELETE dbo.access_attempts WHERE id=?',eid)
+            cur.execute('DELETE dbo.edge_records WHERE record_id=?',entry)
+
         with pytest.raises(ValueError):
             db.change_pin(admin,person,'1212')
         with pytest.raises(ValueError):

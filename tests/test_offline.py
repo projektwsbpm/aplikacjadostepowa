@@ -1,0 +1,109 @@
+import copy
+import json
+import uuid
+from types import SimpleNamespace
+import pytest
+from cryptography.fernet import Fernet
+from accesscontrol.sd_card import VirtualSD, CardError
+from accesscontrol.resilient import ResilientDatabase, utcnow
+from accesscontrol.rules import Decision, HASHER
+from accesscontrol.config import DEFAULT_SETTINGS
+
+
+def snapshot():
+    return dict(revision=1,settings=dict(DEFAULT_SETTINGS),users=[dict(id=1,first_name='Test',last_name='Person',status='active',pin_verifier=HASHER.hash('5937'))],
+        templates=[dict(user_id=1,status='active',model_identifier='test',embedding='AACAPw==',embedding_dimension=1)],
+        operators=[dict(id=1,role_id=1,display_name='Admin',role_name='Administrator')],permissions=[dict(operator_id=1,code='settings.manage')],roles=[],role_codes=[],cameras=[],recent_pin=[])
+
+
+class SQL:
+    def __init__(self):
+        self.data=snapshot();self.records={};self.fail=False
+    def ensure_edge_schema(self): pass
+    def offline_snapshot(self):
+        if self.fail: raise ConnectionError('offline')
+        return copy.deepcopy(self.data)
+    def import_edge_record(self, record, **kwargs):
+        if self.fail: raise ConnectionError('offline')
+        old=self.records.get(record['id'])
+        if old is None or old['version']<record['version']: self.records[record['id']]=copy.deepcopy(record)
+        r=self.records[record['id']]
+        return r.get('decision'),r.get('reason')
+    def heartbeat(self,*a): pass
+
+
+def record():
+    return dict(id=str(uuid.uuid4()),type='event',version=1,kind='test',created_at=utcnow(),details={'padding':'x'*1500})
+
+
+def test_card_encryption_integrity_and_cleanup_preserves_unsent(tmp_path):
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    card.save_users(snapshot())
+    token=(tmp_path/'users'/'users.enc').read_bytes()
+    assert b'Test' not in token and b'pin_verifier' not in token
+    assert card.load_users()['templates'][0]['embedding']=='AACAPw=='
+    unsent=record();sent=record()
+    card.write_record(unsent);card.write_record(sent,synced=True)
+    card.capacity=int(card.used()/0.95)
+    assert card.status()['percent']>=90
+    assert card.cleanup()==1
+    assert [r['id'] for r in card.records()]==[unsent['id']]
+    path=tmp_path/'users'/'users.enc'
+    path.write_bytes(token[:-8]+b'corrupt!')
+    with pytest.raises(CardError): card.load_users()
+
+
+def test_offline_restart_sync_and_both_storage_failures(tmp_path):
+    sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key());messages=[]
+    cfg={'server':'test','database':'test','controller_id':str(uuid.uuid4())}
+    db=ResilientDatabase(sql,cfg,lambda *a:messages.append(a),card)
+    db.health()
+    db.set_flags({'simulate_db_failure':True})
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))==('granted','face_match')
+    assert len([r for r in card.records(True) if r['type']=='attempt'])==1
+    restarted=ResilientDatabase(sql,dict(cfg,simulate_db_failure=True),card=card)
+    restarted.health()
+    assert not restarted.online and restarted.templates('test')[0]['embedding']==b'\x00\x00\x80?'
+    restarted.set_flags({'simulate_db_failure':False});restarted.health();restarted.health()
+    assert sql.records[aid]['decision']=='granted'
+    assert len([r for r in sql.records.values() if r['type']=='attempt'])==1
+    assert not card.records(True)
+    restarted.set_flags({'simulate_sd_failure':True});restarted.health()
+    aid2=restarted.start_attempt('face',1)
+    assert restarted.finish_attempt(aid2,Decision('granted','face_match',1))[0]=='granted'
+    restarted.set_flags({'simulate_db_failure':True})
+    with pytest.raises(CardError): restarted.start_attempt('face',1)
+
+
+def test_full_offline_alert_and_pin_bound_to_face(tmp_path):
+    sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key());messages=[]
+    db=ResilientDatabase(sql,{'controller_id':str(uuid.uuid4())},lambda *a:messages.append(a),card)
+    db.health();db.set_flags({'simulate_db_failure':True})
+    aid=db.start_attempt('face',1)
+    db.finish_attempt(aid,Decision('pending','face_pin',1,True))
+    assert db.submit_pin(aid,'5937',DEFAULT_SETTINGS)[0]=='granted'
+    db.set_flags({'simulate_sd_full':True});db.health();db.health()
+    assert sum(m[0]=='offline_storage_90' for m in messages)==1
+    with pytest.raises(CardError): db.start_attempt('face',1)
+    assert any(r['id']==aid for r in card.records())
+
+
+def test_boot_minimum_and_wait_for_checks(tmp_path,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C
+    from accesscontrol import gui
+    monkeypatch.setattr(gui,'APP_DIR',tmp_path)
+    monkeypatch.setattr(gui,'load_config',lambda:{'controller_id':'test'})
+    app=W.QApplication.instance() or W.QApplication([])
+    window=gui.MainWindow()
+    window.booting=True;window.boot_started=100;window.boot_checks_done=True
+    window.tabs.setCurrentIndex(3)
+    monkeypatch.setattr(gui.time,'monotonic',lambda:109.9)
+    window.finish_boot_if_ready();assert window.booting and window.tabs.currentIndex()==3
+    monkeypatch.setattr(gui.time,'monotonic',lambda:110)
+    window.boot_checks_done=False
+    window.finish_boot_if_ready();assert window.booting
+    window.boot_checks_done=True
+    window.finish_boot_if_ready();assert not window.booting and window.tabs.currentIndex()==0
+    window.close();window.deleteLater();C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
+    globals()['_qt_app']=app

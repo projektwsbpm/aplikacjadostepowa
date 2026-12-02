@@ -19,6 +19,11 @@ def test_sql_end_to_end():
         db.initialize(create_database=True)
         admin=db.operators()[0]['id']
         db.initialize(admin)  # Repeated initialization retains data and settings.
+        db.record_power_event('emergency_power','2026-12-02T08:00:00+00:00')
+        db.record_power_event('primary_power_restored','2026-12-02T08:01:00+00:00')
+        power_notices=db.read("SELECT e.event_type,n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type IN ('emergency_power','primary_power_restored')")
+        assert {(r['event_type'],r['recipient_type'],r['status']) for r in power_notices} == {
+            (kind,recipient,'simulated') for kind in ('emergency_power','primary_power_restored') for recipient in ('client','service')}
         db.record_start_spam()
         notices=db.read("SELECT n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type='login_start_spam'")
         assert notices==[{'recipient_type':'security','status':'simulated'}]

@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from . import __version__
 from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
+from .face_conflicts import FaceConflict
 from .database import Database
 from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
@@ -761,10 +762,44 @@ class MainWindow(W.QMainWindow):
             if person is None:
                 first,last,pin=dialog.first.text().strip(),dialog.last.text().strip(),dialog.pin.text()
                 zones=[z for z,f in dialog.zone_fields.items() if f.isChecked()] if 'users.zones' in self.permissions else None
-                self.run(lambda:db.save_person(op,first,last,pin=pin,model=model,embedding=embedding,zones=zones),
-                         lambda _:self.mutated('Zapisano osobę, PIN i twarz.'))
+                def save(approved):
+                    return db.save_person(op,first,last,pin=pin,model=model,embedding=embedding,zones=zones,approved=approved)
+                message='Zapisano osobę, PIN i twarz.'
             else:
-                self.run(lambda:db.enroll(op,person['id'],model,embedding),lambda _:self.mutated('Zarejestrowano twarz.'))
+                def save(approved):
+                    return db.enroll(op,person['id'],model,embedding,approved=approved)
+                message='Zarejestrowano twarz.'
+
+            def attempt(approved=()):
+                def work():
+                    try:
+                        save(approved)
+                    except FaceConflict as conflict:
+                        return conflict
+                self.run(work,finished)
+
+            def finished(conflict):
+                if conflict is None:
+                    self.mutated(message)
+                    return
+                prompt=W.QMessageBox(self)
+                prompt.setWindowTitle('Podobna twarz w bazie')
+                prompt.setTextFormat(C.Qt.PlainText)
+                prompt.setText('Twarz pasuje do zapisanych osób:')
+                prompt.setInformativeText('\n'.join(
+                    f'{name} (ID {uid}) — wynik {score:.1f}/100'
+                    for uid,name,score,_ in conflict.matches))
+                consent=W.QCheckBox('Akceptuję podobieństwo i chcę zapisać ten wzorzec.')
+                prompt.setCheckBox(consent)
+                confirm=prompt.addButton('Zapisz mimo podobieństwa',W.QMessageBox.AcceptRole)
+                cancel=prompt.addButton('Anuluj',W.QMessageBox.RejectRole)
+                prompt.setDefaultButton(cancel)
+                confirm.setEnabled(False)
+                consent.toggled.connect(confirm.setEnabled)
+                prompt.exec()
+                if prompt.clickedButton() is confirm and consent.isChecked():
+                    attempt(conflict.approval)
+            attempt()
             dialog.pin.clear()
             dialog.deleteLater()
         if service.engine is None:
@@ -1128,7 +1163,7 @@ class MainWindow(W.QMainWindow):
         self.pin_input.clear()
         self.pin_panel.setVisible(outcome=='pending')
         if outcome=='pending':
-            self.display('Sprawdź kamerę\ni wprowadź PIN' if reason=='camera_check_pin' else 'Wprowadź PIN','#60a5fa')
+            self.display('Sprawdź kamerę\ni wprowadź PIN' if reason=='camera_check_pin' else 'Podaj PIN' if reason=='ambiguous_face_pin' else 'Wprowadź PIN','#60a5fa')
             # Focus is restored after permissions/refresh re-enable the PIN panel.
         elif outcome=='retry' and reason in ('face_too_close','face_blurred'):
             self.display('Odsuń się od kamery' if reason=='face_too_close' else 'Obraz nieostry\nSpróbuj ponownie','#facc15')

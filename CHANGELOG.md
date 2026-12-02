@@ -1,3 +1,7 @@
+# 1.3.1
+
+- Ask for confirmation before restoring default operating settings. Explain the affected parameters and preserved data; Cancel is the default and Escape action.
+
 # 1.3.0
 
 - Add temporal full-frame rectangular-border evidence around the face. A border alone never rejects a live PAD result; combined with uncertain/spoof evidence it rejects without PIN fallback.

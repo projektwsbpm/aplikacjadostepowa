@@ -309,6 +309,8 @@ def test_camera_black_frames_and_retry_messages(tmp_path,monkeypatch):
     camera._lock=threading.Lock();camera.last_frame=time.monotonic()
     camera.frame=np.zeros((80,120,3),dtype=np.uint8)
     camera.ever_online=True;camera.error='';camera.device={'id':1,'name':'Test'}
+    camera.configuring=False;camera.actual_mode=None;camera.actual_autofocus=None
+    camera.measured_fps=0.0;camera.mode_warning=''
     camera.image_issue='dark'
     assert camera.snapshot()['state']=='obscured'
     assert camera.snapshot()['frame'] is None

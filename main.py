@@ -1,14 +1,25 @@
 # INSTALL: py -m pip install -r requirements.txt && py download_models.py
 # BUILD: powershell -ExecutionPolicy Bypass -File build.ps1
 if __name__ == '__main__':
-    from multiprocessing import freeze_support
-    freeze_support()
+    import os
     import sys
-    if '--maintenance-smoke-test' in sys.argv:
-        from accesscontrol.maintenance import smoke_test
-        smoke_test()
-    else:
-        from accesscontrol.crash_log import install
-        install()
-        from accesscontrol.gui import main
-        raise SystemExit(main())
+    # Windowed executables have no standard streams; spawned helpers need safe handles.
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, 'w')
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, 'w')
+    from accesscontrol.crash_log import install
+    install()
+    try:
+        from multiprocessing import freeze_support
+        freeze_support()
+        if '--maintenance-smoke-test' in sys.argv:
+            from accesscontrol.maintenance import smoke_test
+            smoke_test()
+        else:
+            from accesscontrol.gui import main
+            raise SystemExit(main())
+    except Exception:
+        # Avoid an invisible bootloader error dialog blocking unattended startup checks.
+        sys.excepthook(*sys.exc_info())
+        raise SystemExit(1)

@@ -1,3 +1,8 @@
+## 1.0.13
+- During entry scans only, black/uniform grey frames first log a simulated switch to night mode. After five continuous seconds, log suspected shutter obstruction and a simulated service notification.
+- Reset the timer when usable imagery returns; each entry starts its own timer, regardless of earlier camera state. Short scan timeouts allow the five-second check. A usable second camera can still complete recognition normally.
+- Enrollment retains its existing immediate camera guidance; idle monitoring does not run the night-mode simulation. Controller refusal text and anti-spoof/PIN rules remain unchanged.
+
 ## 1.0.12
 - Monitor Windows AC power once per second: laptop battery operation simulates emergency power, with client and service notifications in diagnostics.
 - Log restored primary power on reconnect. Notify once per transition; startup on battery also produces an event. Unknown readings do not fabricate outages.

@@ -11,6 +11,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Monitor build failed' }
 # Verify the shipped PAD model executes with the pinned OpenCV runtime.
 python -c "from accesscontrol.antispoof import AntiSpoofEngine; import numpy as np; e=AntiSpoofEngine('models/MiniFASNetV2.onnx'); print(e.evaluate(np.zeros((160,160,3),dtype=np.uint8),(40,40,60,60),0.8))"
 if ($LASTEXITCODE -ne 0) { throw 'Anti-spoof model validation failed' }
+# Verify spawning the SQL maintenance helper inside the actual windowed EXE.
+$maintenanceSmoke = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessControl.exe') -ArgumentList '--maintenance-smoke-test' -PassThru
+if (-not $maintenanceSmoke.WaitForExit(45000)) { $maintenanceSmoke.Kill(); throw 'SQL helper startup timed out' }
+if ($maintenanceSmoke.ExitCode -ne 0) { throw 'Packaged SQL helper startup failed' }
 # Verify that the actual frozen application starts and exits cleanly.
 $env:QT_QPA_PLATFORM = 'offscreen'
 $smokeProcess = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessControl.exe') -ArgumentList '--smoke-test' -PassThru

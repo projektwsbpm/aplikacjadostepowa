@@ -15,15 +15,23 @@ def normalize_formats(formats):
     modes = {}
     for item in formats:
         width, height = int(item['width']), abs(int(item['height']))
-        # pygrabber 0.2 reverses the min/max FPS names. Keep the two advertised
-        # interval endpoints with their own resolution and media subtype.
-        for fps in (item['min_framerate'], item['max_framerate']):
-            fps = round(float(fps), 3)
-            if width <= 0 or height <= 0 or not math.isfinite(fps) or fps <= 0:
-                continue
-            subtype = item['media_type_str'].removeprefix('MEDIASUBTYPE_')
-            key = width, height, fps, subtype
-            modes[key] = dict(width=width, height=height, fps=fps, subtype=subtype)
+        # pygrabber 0.2 reverses the min/max FPS names. Intermediate values
+        # are candidates within this format's range, not guaranteed discrete modes.
+        endpoints=[float(item['min_framerate']),float(item['max_framerate'])]
+        if width<=0 or height<=0 or any(not math.isfinite(f) or f<=0 for f in endpoints):
+            continue
+        low,high=sorted(endpoints)
+        candidates=set(round(f,3) for f in endpoints)
+        candidates.update(f for f in (5,10,15,20,24,25,30,50,60,90,100,120) if low<=f<=high)
+        subtype=item['media_type_str'].removeprefix('MEDIASUBTYPE_')
+        for fps in candidates:
+            key=width,height,fps,subtype
+            mode=dict(width=width,height=height,fps=fps,subtype=subtype)
+            if all(abs(fps-endpoint)>0.001 for endpoint in endpoints):
+                mode['range_candidate']=True
+            # Prefer an exact endpoint if another driver format advertises it.
+            if key not in modes or not mode.get('range_candidate'):
+                modes[key]=mode
     return sorted(modes.values(), key=lambda m: (m['width'], m['height'], m['fps'], m['subtype']))
 
 
@@ -95,7 +103,7 @@ def probe_capabilities(device):
 def mode_text(mode):
     if not mode:
         return 'Domyślny: 640 × 480 / 30 FPS (żądane)'
-    return f"{mode['width']} × {mode['height']} / {mode['fps']:g} FPS" + (' · ' + mode['subtype'] if mode.get('subtype') else '')
+    return f"{mode['width']} × {mode['height']} / {mode['fps']:g} FPS" + (' · ' + mode['subtype'] if mode.get('subtype') else '') + (' (pośredni FPS — do sprawdzenia)' if mode.get('range_candidate') else '')
 
 
 def read_mode(cap, frame=None):

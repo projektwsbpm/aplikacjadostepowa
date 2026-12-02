@@ -112,15 +112,35 @@ class ResilientDatabase:
     def maintenance(self, sync=True):
         with self.lock:
             if self.online and sync:
+                pending=[]
+                copied=0
+                attempts_copied=0
+                granted_copied=0
                 try:
-                    for record in self.card.records(pending_only=True):
+                    pending=self.card.records(pending_only=True)
+                    attempts_total=sum(r['type']=='attempt' for r in pending)
+                    if pending:
+                        self.notify(f'Synchronizacja SD → SQL: rozpoczęto. Historia prób wejścia: {attempts_total}; pozostałe zdarzenia: {len(pending)-attempts_total}.','info')
+                    for record in pending:
                         # A persisted pending session cannot be resumed after a restart.
                         if record['type']=='attempt' and record['decision']=='pending' and record['id'] not in self.attempts:
                             record.update(decision='error',reason='interrupted',finished_at=utcnow(),version=record['version']+1)
                             self._add_event(record,'access_error',{'reason':'interrupted'})
                         self.sql.import_edge_record(record)
                         self.card.acknowledge(record)
+                        copied+=1
+                        if record['type']=='attempt':
+                            attempts_copied+=1
+                            granted_copied+=record['decision']=='granted'
+                            # Keep large queues readable while showing the first/final entry.
+                            if attempts_copied==1 or attempts_copied%10==0 or attempts_copied==attempts_total:
+                                self.notify(f'Synchronizacja SD → SQL: potwierdzono {attempts_copied}/{attempts_total} wpisów historii prób wejścia.','technical')
+                    if pending:
+                        self.notify(f'Synchronizacja SD → SQL zakończona: {attempts_copied} wpisów historii prób wejścia (w tym {granted_copied} przyznanych wejść) i {copied-attempts_copied} pozostałych zdarzeń. Brak zaległych wpisów z tej partii.','success')
                 except Exception as exc:
+                    problem='błąd połączenia SQL' if self._connection_error(exc) else ('błąd karty SD' if isinstance(exc,OSError) else 'błąd zapisu')
+                    remaining=str(len(pending)-copied) if pending else 'nieustalona liczba'
+                    self.notify(f'Synchronizacja SD → SQL przerwana: {problem}. Potwierdzono {copied} wpisów; do ponowienia: {remaining}. Niepotwierdzone wpisy pozostają na karcie.','error')
                     if self._connection_error(exc): self._down()
                     elif isinstance(exc,OSError): self._state('sd_unavailable',True)
                     else: raise

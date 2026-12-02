@@ -1,3 +1,10 @@
+# 1.4.1
+
+- Show SD-to-SQL synchronization start, progress, confirmed access-history counts and completion/failure after database reconnection. Keep unacknowledged records queued for retry.
+
+- Isolate SQL initialization in a spawned worker so a native failure during schema maintenance cannot terminate the GUI. Preserve existing database authorization and transactional migrations, report worker exit codes, and log initialization stages plus native crashes.
+- Include intermediate FPS candidates such as 50 only within each resolution/media format range; label candidates explicitly and retain negotiated and measured FPS verification.
+
 # 1.4.0
 
 - Read driver-advertised resolution/FPS/media format combinations via DirectShow, with explicit supported/unsupported/unknown autofocus states.

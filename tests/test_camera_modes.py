@@ -28,7 +28,7 @@ def test_advertised_combinations_not_cross_product():
     formats=[dict(width=640,height=-480,min_framerate=30,max_framerate=15,media_type_str='MJPG'),
              dict(width=1920,height=1080,min_framerate=10,max_framerate=5,media_type_str='YUY2')]
     modes=normalize_formats(formats+formats)
-    assert len(modes)==4
+    assert len(modes)==7
     assert {m['fps'] for m in modes if m['width']==1920}=={5,10}
     assert all(m['height']>0 for m in modes)
 
@@ -106,3 +106,14 @@ def test_gui_camera_choice_persists_and_restores(tmp_path,monkeypatch):
     assert '1280' in window.camera_profile_labels[0][1].text()
     assert window.camera_profile('unknown')=={}
     window.timer.stop();window.close()
+
+
+def test_50_fps_only_within_the_same_format_range():
+    modes=normalize_formats([
+        dict(width=640,height=480,min_framerate=60,max_framerate=15,media_type_str='MJPG'),
+        dict(width=1920,height=1080,min_framerate=30,max_framerate=15,media_type_str='MJPG')])
+    candidates=[m for m in modes if m['fps']==50]
+    assert len(candidates)==1 and candidates[0]['width']==640
+    assert candidates[0]['range_candidate'] is True
+    actual,_,warning=configure_capture(Capture(negotiate=True),{'mode':candidates[0]})
+    assert actual['fps']==30 and 'inne parametry' in warning

@@ -33,7 +33,8 @@ LABELS = {
     'border_samples':'Kolejne klatki z obrysem',
 
     'zone_access_alert':'Rozpoznany użytkownik bez dostępu do strefy — alert do ochrony',
-    'user_id':'Użytkownik',
+    'user_id':'Użytkownik', 'ambiguous_face_pin':'Twarz pasuje do kilku kont. Wymagany PIN.',
+    'candidate_ids':'Identyfikatory kandydatów', 'accepted_face_matches':'Zaakceptowane podobieństwo do kont',
     'controller_zone_unknown':'Brak zapamiętanej strefy manipulatora — dostęp offline zablokowany','zone_ids':'Strefy','zone_id':'Strefa','zone_denied':'Brak dostępu do strefy manipulatora','user_zones_changed':'Zmieniono strefy użytkownika','controller_zone_changed':'Zmieniono strefę manipulatora',
     'info':'Informacja','warning':'Ostrzeżenie',
     'database_offline':'Baza SQL offline — powiadomiono klienta i serwis (symulacja)',

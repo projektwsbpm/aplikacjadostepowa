@@ -1,3 +1,8 @@
+# 1.1.2
+
+- Keep boot diagnostics limited to events since application startup; do not replay older SQL events after boot or reconnect.
+- Add a separate, paginated SQL event history with local date range and multiple selectable event types.
+
 # 1.1.1
 
 - Show a red system-unavailable message on the wall controller when SQL is offline and local storage fails. Keep technical details in diagnostics without a modal dialog.

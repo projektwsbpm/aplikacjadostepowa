@@ -7,6 +7,7 @@ import numpy as np
 from contextlib import contextmanager
 import pyodbc
 from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path
+from .face_conflicts import check_face_conflicts, name_key
 from .rules import HASHER, validate_pin, verify_pin, validate_settings
 
 
@@ -209,7 +210,16 @@ class Database:
             self.authorize(cur, operator, 'users.view')
             return rows(cur.execute("SELECT id,first_name,last_name,status,(SELECT STRING_AGG(CONVERT(varchar(10),zone_id),',') FROM dbo.user_zones WHERE user_id=dbo.users.id) AS zone_ids FROM dbo.users WHERE status<>'deleted' ORDER BY id"))
 
-    def save_person(self, operator, first, last, status='active', user=None, pin=None, model=None, embedding=None, zones=None):
+    @staticmethod
+    def check_enrollment(cur, model, embedding, user, approved, person_name, *, rename=False):
+        settings = cur.execute('SELECT TOP(1) settings_json FROM dbo.settings_revisions ORDER BY id DESC').fetchval()
+        threshold = json.loads(settings).get('face_grant_threshold', DEFAULT_SETTINGS['face_grant_threshold'])
+        templates = cur.execute("""SELECT u.id,u.first_name,u.last_name,f.embedding
+            FROM dbo.face_templates f JOIN dbo.users u ON u.id=f.user_id
+            WHERE f.model_identifier=? AND u.status<>'deleted' AND u.id<>?""", model, user or 0)
+        return check_face_conflicts(embedding, templates, threshold, approved, person_name=person_name, rename=rename)
+
+    def save_person(self, operator, first, last, status='active', user=None, pin=None, model=None, embedding=None, zones=None, *, approved=()):
         if not first.strip() or not last.strip() or status not in ('active','blocked'):
             raise ValueError('Provide first name, last name and a valid status.')
         editing = user is not None
@@ -223,10 +233,17 @@ class Database:
             self.authorize(cur, operator, 'users.edit' if user else 'users.create')
             self.lock(cur, 'FaceAccessControl.Credentials')
             if user:
+                previous = cur.execute("SELECT first_name,last_name FROM dbo.users WHERE id=? AND status<>'deleted'",user).fetchone()
+                if previous and name_key(*previous) != name_key(first,last):
+                    stored = cur.execute('SELECT model_identifier,embedding FROM dbo.face_templates WHERE user_id=?',user).fetchall()
+                    for stored_model, blob in stored:
+                        self.check_enrollment(cur, stored_model, np.frombuffer(blob,dtype='<f4'), user, (),
+                                              (first,last), rename=True)
                 cur.execute("UPDATE dbo.users SET first_name=?,last_name=?,status=?,updated_at=SYSUTCDATETIME() WHERE id=? AND status<>'deleted'", first.strip(), last.strip(), status, user)
                 if cur.rowcount != 1:
                     raise ValueError('Person no longer exists.')
             else:
+                matches = self.check_enrollment(cur, model, embedding, None, approved, (first,last))
                 user = cur.execute('INSERT dbo.users(first_name,last_name,status) OUTPUT INSERTED.id VALUES (?,?,?)', first.strip(), last.strip(), status).fetchval()
             if zones is not None:
                 self.authorize(cur,operator,'users.zones')
@@ -244,7 +261,7 @@ class Database:
                 self.set_pin_in_transaction(cur, user, pin)
             if not editing:
                 cur.execute("INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension) VALUES (?,?,?,'float32-le',?)",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
-                self.event(cur,'face_enrolled',{'model':model},operator,user)
+                self.event(cur,'face_enrolled',{'model':model, 'accepted_face_matches':matches},operator,user)
             self.event(cur, 'person_saved', {'status': status}, operator, user)
         return user
 
@@ -294,16 +311,18 @@ class Database:
             raise ValueError('Niepoprawny wzorzec twarzy. Dodaj twarz ponownie.')
         return embedding
 
-    def enroll(self, operator, user, model, embedding):
+    def enroll(self, operator, user, model, embedding, *, approved=()):
         embedding=self.validate_embedding(model,embedding)
         with self.transaction() as cur:
             self.authorize(cur,operator,'users.edit')
             self.lock(cur,'FaceAccessControl.Credentials')
-            if not cur.execute("SELECT 1 FROM dbo.users WHERE id=? AND status<>'deleted'",user).fetchone():
+            person_name = cur.execute("SELECT first_name,last_name FROM dbo.users WHERE id=? AND status<>'deleted'",user).fetchone()
+            if not person_name:
                 raise ValueError('Person no longer exists.')
+            matches = self.check_enrollment(cur, model, embedding, user, approved, person_name)
             cur.execute('DELETE dbo.face_templates WHERE user_id=? AND model_identifier=?',user,model)
             cur.execute("INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension) VALUES (?,?,?,'float32-le',?)",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
-            self.event(cur,'face_enrolled',{'model':model},operator,user)
+            self.event(cur,'face_enrolled',{'model':model, 'accepted_face_matches':matches},operator,user)
 
     def templates(self, model):
         return self.read('''SELECT f.user_id,f.embedding,f.embedding_dimension,u.status FROM dbo.face_templates f
@@ -447,7 +466,10 @@ class Database:
             cur.execute('''UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,
                 finished_at=CASE WHEN ?='pending' THEN NULL ELSE SYSUTCDATETIME() END,
                 method=CASE WHEN ?='pending' THEN 'face_pin' ELSE method END WHERE id=?''',outcome,reason,decision.user_id,outcome,outcome,aid)
-            self.event(cur,'access_'+outcome,{'reason':reason},user=decision.user_id,attempt=aid,
+            details = {'reason':reason}
+            if decision.candidate_ids:
+                details['candidate_ids'] = list(decision.candidate_ids)
+            self.event(cur,'access_'+outcome,details,user=decision.user_id,attempt=aid,
                        severity='warning' if outcome in ('denied','error') else 'info')
             if reason=='camera_check_pin':
                 self.event(cur,'camera_quality_check_requested',{'reason':'low_match_score'},attempt=aid,recipients=('service','client'),severity='warning')
@@ -470,8 +492,14 @@ class Database:
                     if verify_pin(encoded,pin):
                         match=(uid,status)
                         break
-            granted=bool(match and match[1]=='active' and (method=='pin' or match[0]==expected))
+            candidates = ()
+            if method=='face_pin' and prior=='ambiguous_face_pin':
+                details = cur.execute('''SELECT TOP(1) details_json FROM dbo.system_events WHERE access_attempt_id=? AND event_type='access_pending' ORDER BY id DESC''',aid).fetchval()
+                candidates = json.loads(details).get('candidate_ids', ()) if details else ()
+            granted=bool(match and match[1]=='active' and (method=='pin' or match[0]==expected or match[0] in candidates))
             uid=expected if method=='face_pin' else (match[0] if match else None)
+            if match and match[0] in candidates:
+                uid = match[0]
             reason='pin_match' if granted else ('blocked_person' if match and match[1]!='active' else 'invalid_pin')
             outcome='granted' if granted else 'denied'
             cur.execute('UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,finished_at=SYSUTCDATETIME() WHERE id=?',outcome,reason,uid,aid)

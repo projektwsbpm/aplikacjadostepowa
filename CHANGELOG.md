@@ -1,3 +1,8 @@
+## 1.4.2
+
+- Match controller UUIDs consistently when enforcing offline zones. Restore the assignment from the encrypted SD snapshot after restart; deny access when the local assignment is missing or invalid instead of falling back to zone 1.
+- Select the current controller consistently in the zone management dialog and log its restored offline zone.
+
 # 1.4.1
 
 - Show SD-to-SQL synchronization start, progress, confirmed access-history counts and completion/failure after database reconnection. Keep unacknowledged records queued for retry.

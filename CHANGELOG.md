@@ -1,3 +1,7 @@
+# 1.1.1
+
+- Show a red system-unavailable message on the wall controller when SQL is offline and local storage fails. Keep technical details in diagnostics without a modal dialog.
+
 ## 1.1.0
 - Add an encrypted virtual SD card with users/ and access_log/ folders. Cache user status, PIN verifiers and face vectors; keep the encryption key in the OS credential vault.
 - Continue access decisions offline using the last synchronized snapshot and journal entries before reporting access granted. Synchronize UUID/version records transactionally without duplicates when SQL returns; administration stays online-only.

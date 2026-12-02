@@ -15,6 +15,7 @@ from .database import Database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
 from .boot import boot_system
 from .cameras import detect_devices
+from .camera_modes import probe_capabilities, mode_text
 from .service import AccessService
 from .input_guard import StartRequestGuard
 from .power import PowerMonitor, read_ac_power
@@ -446,8 +447,17 @@ class MainWindow(W.QMainWindow):
         form=W.QFormLayout(self.camera_group)
         self.camera_a=ComboBox()
         self.camera_b=ComboBox()
-        form.addRow('Kamera A',self.camera_a)
-        form.addRow('Kamera B',self.camera_b)
+        self.camera_profile_labels=[]
+        for title,combo in (('Kamera A',self.camera_a),('Kamera B',self.camera_b)):
+            row=W.QHBoxLayout()
+            row.addWidget(combo,1)
+            row.addWidget(button('Możliwości i tryb',lambda checked=False,c=combo:self.camera_options(c)))
+            form.addRow(title,row)
+            summary=W.QLabel()
+            summary.setWordWrap(True)
+            self.camera_profile_labels.append((combo,summary))
+            combo.currentIndexChanged.connect(self.update_camera_profile_labels)
+            form.addRow(summary)
         self.single_camera=W.QCheckBox('Tryb awaryjny do testów — jedna kamera (A)')
         self.single_camera.setChecked(bool(self.config.get('single_camera_test',False)))
         self.single_camera.toggled.connect(lambda enabled:self.camera_b.setEnabled(not enabled))
@@ -472,6 +482,7 @@ class MainWindow(W.QMainWindow):
         form.addRow(location)
         form.addRow(button('Wczytaj / sprawdź modele',self.load_models))
         self.camera_state=W.QLabel('Kamery nie są uruchomione')
+        self.camera_state.setWordWrap(True)
         form.addRow(self.camera_state)
         body.addWidget(self.camera_group)
         self.settings_group=W.QGroupBox('Progi decyzji i czasy')
@@ -930,13 +941,84 @@ class MainWindow(W.QMainWindow):
             self.log(f'Wykryte kamery: {len(devices)}.','info')
         self.run(detect_devices,done)
 
+    def camera_profile(self, identifier):
+        profiles=self.config.get('camera_profiles',{})
+        if identifier in profiles:
+            return profiles[identifier]
+        return next((d.get('capture',{}) for d in self.config.get('cameras',[])
+                     if d['identifier']==identifier),{})
+
+    def update_camera_profile_labels(self, *_):
+        for combo,field in self.camera_profile_labels:
+            field.setText('Wybrany tryb: '+mode_text(self.camera_profile(combo.currentData()).get('mode'))
+                          if combo.currentData() else '')
+
+    def camera_options(self, combo):
+        device=next((d for d in self.devices if d['identifier']==combo.currentData()),None)
+        if device is None:
+            W.QMessageBox.information(self,'Kamery','Najpierw wykryj i wybierz kamerę.')
+            return
+        profile=self.camera_profile(device['identifier'])
+        def show(capabilities):
+            dialog=W.QDialog(self)
+            dialog.setWindowTitle('Możliwości kamery — '+device['name'])
+            dialog.setMinimumWidth(550)
+            form=W.QFormLayout(dialog)
+            info=W.QLabel('Tryby zgłoszone przez sterownik. Po uruchomieniu kamer sprawdź odczyt rzeczywisty poniżej ustawień. Autofokus pomaga ustawić ostrość; nie potwierdza żywej twarzy.')
+            info.setWordWrap(True);form.addRow(info)
+            modes=ComboBox()
+            modes.addItem('Domyślny: żądaj 640 × 480 / 30 FPS',None)
+            for mode in capabilities['modes']:
+                modes.addItem(mode_text(mode),mode)
+            chosen=profile.get('mode')
+            if chosen and modes.findData(chosen)<0:
+                modes.addItem(mode_text(chosen)+' (zapamiętany; obecnie niepotwierdzony)',chosen)
+            modes.setCurrentIndex(max(0,modes.findData(chosen)))
+            form.addRow('Rozdzielczość / FPS / format',modes)
+            focus=capabilities['autofocus']
+            support=focus['supported']
+            state='obsługiwany' if support is True else ('nieobsługiwany' if support is False else 'brak danych sterownika')
+            current=focus.get('current')
+            if current is not None:state+='; obecnie '+('włączony' if current else 'wyłączony')
+            form.addRow('Autofokus',W.QLabel(state))
+            autofocus=ComboBox()
+            autofocus.addItem('Pozostaw ustawienie sterownika',None)
+            if support is True:
+                autofocus.addItem('Włącz',True)
+                if focus.get('manual'):autofocus.addItem('Wyłącz (ostrość stała)',False)
+            autofocus.setCurrentIndex(max(0,autofocus.findData(profile.get('autofocus'))))
+            autofocus.setEnabled(support is True)
+            form.addRow('Sterowanie autofokusem',autofocus)
+            if capabilities['error'] or not capabilities['modes']:
+                message=W.QLabel(capabilities['error'] or 'Sterownik nie zgłosił trybów. Możesz zachować dotychczasowe ustawienie.')
+                message.setWordWrap(True);form.addRow(message)
+            note=W.QLabel('Zapisz wybór, a następnie kliknij „Uruchom wybrane kamery”. Zmiana nie przerywa pracy drugiej kamery.')
+            note.setWordWrap(True);form.addRow(note)
+            buttons=W.QDialogButtonBox(W.QDialogButtonBox.Save|W.QDialogButtonBox.Cancel)
+            buttons.button(W.QDialogButtonBox.Save).setText('Zapisz wybór')
+            buttons.button(W.QDialogButtonBox.Cancel).setText('Anuluj')
+            buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            if dialog.exec()==W.QDialog.Accepted:
+                selected=dict(mode=modes.currentData(),autofocus=autofocus.currentData() if support is True else profile.get('autofocus'))
+                self.config.setdefault('camera_profiles',{})[device['identifier']]=selected
+                # Boot uses registered devices; keep their preferences in sync.
+                for saved in self.config.get('cameras',[]):
+                    if saved['identifier']==device['identifier']:saved['capture']=dict(selected)
+                save_config(self.config)
+                self.update_camera_profile_labels()
+                self.log('Zapisano wybór trybu kamery '+device['name']+': '+mode_text(selected['mode'])+'. Zastosuj przyciskiem uruchamiania kamer.','info')
+            dialog.deleteLater()
+        self.run(lambda:probe_capabilities(device),show)
+
     def start_cameras(self):
         single=self.single_camera.isChecked()
         ids=[self.camera_a.currentData()] if single else [self.camera_a.currentData(),self.camera_b.currentData()]
         if None in ids or len(set(ids))!=len(ids):
             W.QMessageBox.warning(self,'Kamery','Wybierz kamerę A.' if single else 'Wybierz dwie różne kamery.')
             return
-        devices=[next(d for d in self.devices if d['identifier']==identifier) for identifier in ids]
+        devices=[dict(next(d for d in self.devices if d['identifier']==identifier),
+                      capture=dict(self.camera_profile(identifier))) for identifier in ids]
         db,op=self.db,self.operator
         def done(registered):
             self.config.update(self.config_values())
@@ -1086,7 +1168,17 @@ class MainWindow(W.QMainWindow):
         if not self.service:
             return
         snapshots=self.service.snapshots(self.settings)
-        self.camera_state.setText(' | '.join(f"{s['device']['name']}: {label(s['state'])}" for s in snapshots) or 'Kamery nie są uruchomione')
+        camera_lines=[]
+        for snapshot in snapshots:
+            line=f"{snapshot['device']['name']}: {label(snapshot['state'])}"
+            if snapshot.get('actual_mode'):
+                line+=' · odczyt sterownika: '+mode_text(snapshot['actual_mode'])
+                line+=f" · zmierzone: {snapshot.get('measured_fps',0):.1f} FPS"
+                focus=snapshot.get('actual_autofocus')
+                if focus is not None:line+=' · AF: '+('włączony' if focus else 'wyłączony')
+            if snapshot.get('mode_warning'):line+=' · '+snapshot['mode_warning']
+            camera_lines.append(line)
+        self.camera_state.setText('\n'.join(camera_lines) or 'Kamery nie są uruchomione')
         if not self.camera_log_busy:
             changes=self.service.camera_changes(self.settings)
             if changes:

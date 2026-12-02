@@ -23,8 +23,18 @@ class AccessService:
         self.last_quality={}
 
     def start_cameras(self, devices):
-        self.stop_cameras()
-        self.cameras=[Camera(device) for device in devices]
+        existing={c.device['identifier']:c for c in self.cameras}
+        cameras=[]
+        for device in devices:
+            camera=existing.pop(device['identifier'],None)
+            if camera is None:
+                camera=Camera(device)
+            else:
+                camera.configure(device.get('capture',{}))
+            cameras.append(camera)
+        for camera in existing.values():
+            camera.stop()
+        self.cameras=cameras
         self.last_states={}
 
     def stop_cameras(self):

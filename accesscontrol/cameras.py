@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from .rules import score_percent
+from .camera_modes import configure_capture
 
 
 def detect_devices():
@@ -33,9 +34,15 @@ def detect_devices():
 
 class Camera:
     def __init__(self, device):
-        self.device=device
+        self.device=dict(device,capture=dict(device.get('capture',{})))
         self._lock=threading.Lock()
         self._stop=threading.Event()
+        self.actual_mode=None
+        self.actual_autofocus=None
+        self.measured_fps=0.0
+        self.mode_warning=''
+        self.configuring=True
+        self._pending_settings=None
         self.frame=None
         self.last_frame=0.0
         self.ever_online=False
@@ -44,6 +51,24 @@ class Camera:
         self.error='Waiting for first frame'
         self.thread=threading.Thread(target=self._run,daemon=True,name=f"camera-{device['id']}")
         self.thread.start()
+
+    def configure(self, settings):
+        with self._lock:
+            if settings != self.device.get('capture', {}):
+                self.device=dict(self.device, capture=dict(settings))
+                self._pending_settings=dict(settings)
+                self.configuring=True
+                self.frame=None
+
+    def _apply(self, cap, settings):
+        with self._lock:
+            self.frame=None
+        actual, autofocus, warning=configure_capture(cap, settings, self.actual_mode)
+        with self._lock:
+            self.actual_mode=actual
+            self.actual_autofocus=autofocus
+            self.mode_warning=warning
+            self.configuring=self._pending_settings is not None
 
     def _run(self):
         while not self._stop.is_set():
@@ -60,10 +85,19 @@ class Camera:
                         continue
                     index=current['index']
                 cap=cv2.VideoCapture(index,backend)
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH,640)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT,480)
-                cap.set(cv2.CAP_PROP_FPS,30)
+                if not cap.isOpened():
+                    raise RuntimeError('Camera could not be opened')
+                self._apply(cap, self.device.get('capture', {}))
+                fps_start=time.monotonic()
+                fps_frames=0
                 while cap.isOpened() and not self._stop.is_set():
+                    with self._lock:
+                        settings=self._pending_settings
+                        self._pending_settings=None
+                    if settings is not None:
+                        self._apply(cap, settings)
+                        fps_start=time.monotonic()
+                        fps_frames=0
                     ok,frame=cap.read()
                     if not ok:
                         break
@@ -71,6 +105,11 @@ class Camera:
                     with self._lock:
                         self.frame=frame
                         self.last_frame=time.monotonic()
+                        fps_frames+=1
+                        if self.last_frame-fps_start>=2:
+                            self.measured_fps=fps_frames/(self.last_frame-fps_start)
+                            fps_start=self.last_frame
+                            fps_frames=0
                         if dark:
                             if self.dark_since is None:
                                 self.dark_since=self.last_frame
@@ -101,7 +140,12 @@ class Camera:
             if issue:
                 state='obscured' if issue=='dark' else 'checking_image'
             frame=self.frame.copy() if self.frame is not None and age<0.75 and not issue else None
-            return dict(state=state,frame=frame,timestamp=self.last_frame,error=self.error,device=self.device,image_issue=issue)
+            if self.configuring:
+                state='unverified'
+                frame=None
+            return dict(state=state,frame=frame,timestamp=self.last_frame,error=self.error,device=self.device,image_issue=issue,
+                        actual_mode=self.actual_mode,actual_autofocus=self.actual_autofocus,
+                        measured_fps=self.measured_fps if age<timeout else 0.0,mode_warning=self.mode_warning)
 
     def stop(self):
         self._stop.set()

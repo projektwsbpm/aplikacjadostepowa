@@ -790,11 +790,11 @@ class MainWindow(W.QMainWindow):
         def show(records):
             if not records:
                 self.log('Brak zarejestrowanych manipulatorów. Połącz manipulator z SQL.','info');return
-            controller=choices([(r['name']+' · '+str(r['controller_id'])[:8],str(r['controller_id'])) for r in records],self.config['controller_id'])
+            controller=choices([(r['name']+' · '+str(r['controller_id'])[:8],str(r['controller_id']).lower()) for r in records],self.config['controller_id'].lower())
             if controller.currentIndex()<0:controller.setCurrentIndex(0)
             zone=choices([(zone_title(z),z) for z in ZONES])
             def selected(_=None):
-                current=next(r for r in records if str(r['controller_id'])==controller.currentData())
+                current=next(r for r in records if str(r['controller_id']).lower()==controller.currentData())
                 zone.setCurrentIndex(zone.findData(current['zone_id']))
             controller.currentIndexChanged.connect(selected);selected()
             values=form_dialog(self,'Strefa manipulatora',[('controller','Manipulator',controller),('zone','Strefa',zone)])

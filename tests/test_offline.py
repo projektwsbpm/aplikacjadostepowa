@@ -10,10 +10,12 @@ from accesscontrol.rules import Decision, HASHER
 from accesscontrol.config import DEFAULT_SETTINGS
 
 
+DEFAULT_CONTROLLER='abcdefab-1234-5678-90ab-abcdefabcdef'
+
 def snapshot():
     return dict(revision=1,settings=dict(DEFAULT_SETTINGS),users=[dict(id=1,first_name='Test',last_name='Person',status='active',pin_verifier=HASHER.hash('5937'))],
         templates=[dict(user_id=1,status='active',model_identifier='test',embedding='AACAPw==',embedding_dimension=1)],
-        operators=[dict(id=1,role_id=1,display_name='Admin',role_name='Administrator')],permissions=[dict(operator_id=1,code='settings.manage')],roles=[],role_codes=[],cameras=[],recent_pin=[],user_zones=[{'user_id':1,'zone_id':1}],controller_zones=[])
+        operators=[dict(id=1,role_id=1,display_name='Admin',role_name='Administrator')],permissions=[dict(operator_id=1,code='settings.manage')],roles=[],role_codes=[],cameras=[],recent_pin=[],user_zones=[{'user_id':1,'zone_id':1}],controller_zones=[dict(controller_id=DEFAULT_CONTROLLER.upper(),zone_id=1)])
 
 
 class SQL:
@@ -55,7 +57,7 @@ def test_card_encryption_integrity_and_cleanup_preserves_unsent(tmp_path):
 
 def test_offline_restart_sync_and_both_storage_failures(tmp_path):
     sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key());messages=[]
-    cfg={'server':'test','database':'test','controller_id':str(uuid.uuid4())}
+    cfg={'server':'test','database':'test','controller_id':DEFAULT_CONTROLLER}
     db=ResilientDatabase(sql,cfg,lambda *a:messages.append(a),card)
     db.health()
     db.set_flags({'simulate_db_failure':True})
@@ -82,7 +84,7 @@ def test_offline_restart_sync_and_both_storage_failures(tmp_path):
 
 def test_full_offline_alert_and_pin_bound_to_face(tmp_path):
     sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key());messages=[]
-    db=ResilientDatabase(sql,{'controller_id':str(uuid.uuid4())},lambda *a:messages.append(a),card)
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},lambda *a:messages.append(a),card)
     db.health();db.set_flags({'simulate_db_failure':True})
     aid=db.start_attempt('face',1)
     db.finish_attempt(aid,Decision('pending','face_pin',1,True))
@@ -154,7 +156,7 @@ def test_zone_access_offline_multiple_zones_and_pin(tmp_path):
 
 def test_sync_progress_failure_and_retry_keep_unsent_entries(tmp_path):
     sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key());messages=[]
-    db=ResilientDatabase(sql,{'controller_id':str(uuid.uuid4())},lambda *a:messages.append(a),card)
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},lambda *a:messages.append(a),card)
     db.health();db.set_flags({'simulate_db_failure':True})
     for _ in range(3):
         aid=db.start_attempt('face',1)
@@ -180,3 +182,39 @@ def test_sync_progress_failure_and_retry_keep_unsent_entries(tmp_path):
     messages.clear();db.health()
     assert not any(m[0].startswith('Synchronizacja') for m in messages)
     assert len([r for r in sql.records.values() if r['type']=='attempt'])==3
+
+
+def test_controller_zone_persists_across_offline_restart_with_sql_uuid_case(tmp_path):
+    sql=SQL();key=Fernet.generate_key()
+    sql.data['controller_zones']=[dict(controller_id=DEFAULT_CONTROLLER.upper(),zone_id=3)]
+    config={'controller_id':DEFAULT_CONTROLLER}
+    db=ResilientDatabase(sql,config,card=VirtualSD(tmp_path,'test',key=key))
+    db.health()
+    # Reopen the encrypted files, without retaining any cache or card object in RAM.
+    sql.fail=True
+    messages=[]
+    restarted=ResilientDatabase(sql,config,lambda *a:messages.append(a),VirtualSD(tmp_path,'test',key=key))
+    assert restarted.health() is False
+    aid=restarted.start_attempt('face',1)
+    assert restarted.finish_attempt(aid,Decision('granted','face_match',1))==('denied','zone_denied')
+    aid=restarted.start_attempt('pin',1)
+    assert restarted.submit_pin(aid,'5937',DEFAULT_SETTINGS)==('denied','zone_denied')
+    assert any('lokalną strefę manipulatora: 3' in m[0] for m in messages)
+    # Refresh the local copy after assigning the user to zone 3; offline access now works.
+    sql.fail=False;sql.data['user_zones']=[dict(user_id=1,zone_id=3)]
+    restarted.health();sql.fail=True
+    aid=restarted.start_attempt('face',1)
+    assert restarted.finish_attempt(aid,Decision('granted','face_match',1))[0]=='granted'
+
+
+@pytest.mark.parametrize('zones',[[],[dict(controller_id=str(uuid.uuid4()),zone_id=1)],
+    [dict(controller_id=DEFAULT_CONTROLLER,zone_id=99)]])
+def test_offline_missing_or_invalid_controller_zone_never_defaults_to_one(tmp_path,zones):
+    sql=SQL();sql.data['controller_zones']=zones
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    db.health();sql.fail=True
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))==('denied','controller_zone_unknown')
+    aid=db.start_attempt('pin',1)
+    assert db.submit_pin(aid,'5937',DEFAULT_SETTINGS)==('denied','controller_zone_unknown')

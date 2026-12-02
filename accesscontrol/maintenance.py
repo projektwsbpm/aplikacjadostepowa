@@ -43,10 +43,14 @@ def run_isolated(target, args=(), progress=None, timeout=120):
         process.start()
         sender.close()
         while True:
-            if receiver.poll(0.1):
+            try:
+                ready=receiver.poll(0.1)
+            except (EOFError, BrokenPipeError):
+                break  # Windows PeekNamedPipe reports a closed writer as broken pipe.
+            if ready:
                 try:
                     kind, message=receiver.recv()
-                except EOFError:
+                except (EOFError, BrokenPipeError):
                     break
                 if kind=='progress':
                     last_stage=message
@@ -55,7 +59,10 @@ def run_isolated(target, args=(), progress=None, timeout=120):
                     result=(kind,message)
             if not process.is_alive():
                 # Drain the final result already written to the pipe before exit.
-                if receiver.poll(): continue
+                try:
+                    if receiver.poll(): continue
+                except (EOFError, BrokenPipeError):
+                    pass
                 break
             if time.monotonic()>=deadline:
                 raise TimeoutError('Przekroczono czas inicjalizacji SQL. Nie ponawiaj operacji, dopóki serwer nie zakończy wycofywania transakcji. Ostatni etap: '+last_stage)

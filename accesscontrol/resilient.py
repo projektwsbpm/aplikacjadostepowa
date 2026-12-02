@@ -36,6 +36,7 @@ class ResilientDatabase:
         self.lock=threading.RLock()
         self.last_probe=0.0
         self.schema_ready=False
+        self.reported_offline_zone=None
         self.set_flags(config,initial=True)
 
     def set_flags(self, config, initial=False):
@@ -107,7 +108,25 @@ class ResilientDatabase:
             self.cache=self.card.load_users()
         except OSError as exc:
             raise EntryStorageUnavailable(str(exc)) from exc
+        zone=self._controller_zone(self.cache)
+        state=(str(self.config.get('controller_id','')).casefold(),zone)
+        if state!=self.reported_offline_zone:
+            self.reported_offline_zone=state
+            if zone is None:
+                self.notify('Brak zapamiętanej strefy manipulatora — dostęp offline zablokowany. Połącz z SQL i przypisz strefę.','error')
+            else:
+                self.notify(f'Odtworzono lokalną strefę manipulatora: {zone}. Uprawnienia offline są sprawdzane z szyfrowanej kopii SD.','info')
         return self.cache
+
+    def _controller_zone(self, snapshot):
+        # SQL Server may serialize UUIDs in uppercase; UUID equality is case-insensitive.
+        try:
+            identity=uuid.UUID(str(self.config['controller_id']))
+            matches=[row['zone_id'] for row in snapshot.get('controller_zones',[])
+                     if uuid.UUID(str(row['controller_id']))==identity]
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return None
+        return matches[0] if len(matches)==1 and matches[0] in (1,2,3) else None
 
     def maintenance(self, sync=True):
         with self.lock:
@@ -270,14 +289,14 @@ class ResilientDatabase:
                 if not person or person['status']!='active':
                     record.update(decision='denied',reason='person_no_longer_active')
             if record.get('user_id') is not None and record['decision'] in ('pending','granted'):
-                zone=next((z['zone_id'] for z in self.cache.get('controller_zones',[]) if str(z['controller_id'])==str(self.config['controller_id'])),1)
-                if not any(z['user_id']==record['user_id'] and z['zone_id']==zone for z in self.cache.get('user_zones',[])):
-                    record.update(decision='denied',reason='zone_denied',finished_at=utcnow())
+                zone=self._controller_zone(self.cache)
+                if zone is None or not any(z['user_id']==record['user_id'] and z['zone_id']==zone for z in self.cache.get('user_zones',[])):
+                    record.update(decision='denied',reason='zone_denied' if zone is not None else 'controller_zone_unknown',finished_at=utcnow())
                     if record['method'] in ('face','face_pin'):
                         self._add_event(record,'zone_access_alert',{'controller_id':self.config['controller_id'],'zone_id':zone,'user_id':record['user_id']},('security',),'warning')
                     for event in record.get('events',[]):
                         if event['version']==record['version'] and event['kind'].startswith('access_'):
-                            event.update(kind='access_denied',details={'reason':'zone_denied'},recipients=[])
+                            event.update(kind='access_denied',details={'reason':record['reason']},recipients=[])
             try:
                 self.card.write_record(record)
             except OSError:

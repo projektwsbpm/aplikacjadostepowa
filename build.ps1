@@ -14,7 +14,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Anti-spoof model validation failed' }
 # Verify spawning the SQL maintenance helper inside the actual windowed EXE.
 $maintenanceSmoke = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessControl.exe') -ArgumentList '--maintenance-smoke-test' -PassThru
 if (-not $maintenanceSmoke.WaitForExit(45000)) { $maintenanceSmoke.Kill(); throw 'SQL helper startup timed out' }
-if ($maintenanceSmoke.ExitCode -ne 0) { throw 'Packaged SQL helper startup failed' }
+if ($maintenanceSmoke.ExitCode -ne 0) {
+    Get-Content (Join-Path $env:LOCALAPPDATA 'FaceAccessControl/crash.log') -ErrorAction SilentlyContinue
+    throw 'Packaged SQL helper startup failed'
+}
 # Verify that the actual frozen application starts and exits cleanly.
 $env:QT_QPA_PLATFORM = 'offscreen'
 $smokeProcess = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessControl.exe') -ArgumentList '--smoke-test' -PassThru

@@ -25,3 +25,7 @@ Uruchom `FaceAccessMonitor.exe` na komputerze z dostępem do SQL, najlepiej na s
 Brak sygnału przez ponad 24 godziny powoduje jeden alert do klienta i serwisu; następny wpis powstaje po przywróceniu kontaktu. Przełącznik „Symuluj manipulator offline ponad 24 h” oznacza rekord jako testowy i pozwala otrzymać alert podczas najbliższego sprawdzenia monitora, bez czekania 24 godzin. Nie zmienia daty prawdziwego ostatniego sygnału. Aby stan symulacji dotarł do monitora, manipulator musi mieć połączenie z SQL.
 
 Monitor działa niezależnie od aplikacji manipulatora. Zamknięty monitor nie prowadzi kontroli; po uruchomieniu ocenia aktualny stan zapisany w SQL. Wszystkie powiadomienia w tym projekcie są symulowane — zapisywane w logach i bazie, bez wysyłania e-maili/SMS.
+
+## Diagnostyka i historia (od 1.1.2)
+
+Główna diagnostyka pokazuje boot i zdarzenia od bieżącego uruchomienia. Odświeżenie ani powrót SQL nie dopisują wcześniejszych zdarzeń do tego widoku. Przycisk „Przeglądaj historię logów” otwiera osobne archiwum zdarzeń SQL. Wybierz lokalne daty Od–Do (dla jednego dnia ustaw tę samą datę), zaznacz typy zdarzeń w rozwijanym menu i kliknij „Pokaż / odśwież”. Wyniki mają strony po 500 wpisów. Historia wymaga połączenia z SQL i uprawnienia do diagnostyki; nie czyści ani nie modyfikuje zapisanych danych.

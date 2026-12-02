@@ -1,3 +1,9 @@
+# 1.4.0
+
+- Read driver-advertised resolution/FPS/media format combinations via DirectShow, with explicit supported/unsupported/unknown autofocus states.
+- Add per-camera mode and autofocus preferences in Configuration; restore preferences at startup and show actual driver parameters and measured FPS.
+- Apply changes on the camera capture thread, keep the other camera running, roll back modes that produce no frames, and prevent configuration failures from enabling PIN-only access.
+
 # 1.3.1
 
 - Ask for confirmation before restoring default operating settings. Explain the affected parameters and preserved data; Cancel is the default and Escape action.

@@ -24,6 +24,14 @@ PERMISSION_LABELS = {
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
 LABELS = {
+    'presentation_checked':'Kontrola kadru i obrysu wokół twarzy',
+    'presentation_border_suspected':'Podejrzenie prezentacji zdjęcia lub ekranu — prostokątny obrys wokół twarzy i niepotwierdzona żywa twarz',
+    'face_too_close':'Twarz zbyt blisko lub częściowo poza kadrem — odsuń się od kamery',
+    'face_blurred':'Obraz twarzy nieostry — sprawdź ostrość i spróbuj ponownie',
+    'quality_issue':'Problem z kadrem', 'border_detected':'Wykryto obrys',
+    'border_confirmed':'Obrys potwierdzony w kolejnych klatkach (sygnał pomocniczy)',
+    'border_samples':'Kolejne klatki z obrysem',
+
     'zone_access_alert':'Rozpoznany użytkownik bez dostępu do strefy — alert do ochrony',
     'user_id':'Użytkownik',
     'zone_ids':'Strefy','zone_id':'Strefa','zone_denied':'Brak dostępu do strefy manipulatora','user_zones_changed':'Zmieniono strefy użytkownika','controller_zone_changed':'Zmieniono strefę manipulatora',

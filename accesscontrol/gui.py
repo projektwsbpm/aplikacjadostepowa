@@ -1012,6 +1012,8 @@ class MainWindow(W.QMainWindow):
         if outcome=='pending':
             self.display('Sprawdź kamerę\ni wprowadź PIN' if reason=='camera_check_pin' else 'Wprowadź PIN','#60a5fa')
             # Focus is restored after permissions/refresh re-enable the PIN panel.
+        elif outcome=='retry' and reason in ('face_too_close','face_blurred'):
+            self.display('Odsuń się od kamery' if reason=='face_too_close' else 'Obraz nieostry\nSpróbuj ponownie','#facc15')
         elif outcome=='granted':
             self.display('Przyznano dostęp','#4ade80')
         else:

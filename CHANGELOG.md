@@ -1,3 +1,8 @@
+# 1.3.0
+
+- Add temporal full-frame rectangular-border evidence around the face. A border alone never rejects a live PAD result; combined with uncertain/spoof evidence it rejects without PIN fallback.
+- Wait for improved face sharpness and request repositioning for excessively close or clipped faces. Persist inspection details online and offline.
+
 # 1.2.1
 
 - Controller zone audit shows the controller name, previous and new zone, and the operator name/login in live diagnostics and history.

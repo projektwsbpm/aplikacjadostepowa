@@ -289,6 +289,7 @@ class ResilientDatabase:
             if decision.outcome=='pending': record['method']='face_pin'
             self._add_event(record,'access_'+decision.outcome,{'reason':decision.reason})
             for obs in observations:
+                if 'presentation' in obs: self._add_event(record,'presentation_checked',obs['presentation'])
                 if 'antispoof' in obs: self._add_event(record,'antispoof_checked',obs['antispoof'])
             if decision.reason=='camera_check_pin':
                 self._add_event(record,'camera_quality_check_requested',{'reason':'low_match_score'},('service','client'),'warning')

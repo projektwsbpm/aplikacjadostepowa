@@ -165,11 +165,11 @@ def test_single_camera_mode_is_explicit_and_does_not_enable_pin_fallback():
     import numpy as np
     class TestCamera:
         def snapshot(self,_):
-            return dict(state='online',frame=np.zeros((2,2,3)),device={'id':1},timestamp=time.monotonic())
+            return dict(state='online',frame=np.random.default_rng(42).integers(0,255,(80,80,3),dtype=np.uint8),device={'id':1},timestamp=time.monotonic())
     class Engine:
         identifier='test'
         def observe(self,*args):
-            return dict(face(95),camera_id=1,box=(0,0,2,2))
+            return dict(face(95),camera_id=1,box=(10,10,40,40))
     db=DBStub()
     db.templates=lambda _: [object()]
     service=AccessService(db,{})
@@ -386,7 +386,7 @@ def test_antispoof_blocks_photo_uncertainty_and_repeated_frames():
     assert not gate.update(dict(observation,user_id=2),2.0)
     class Camera:
         def snapshot(self,_):
-            return dict(state='online',frame=np.zeros((80,80,3),dtype=np.uint8),device={'id':1},timestamp=time.monotonic())
+            return dict(state='online',frame=np.random.default_rng(42).integers(0,255,(80,80,3),dtype=np.uint8),device={'id':1},timestamp=time.monotonic())
     class Engine:
         identifier='test'
         def observe(self,*args):

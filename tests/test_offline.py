@@ -60,13 +60,15 @@ def test_offline_restart_sync_and_both_storage_failures(tmp_path):
     db.health()
     db.set_flags({'simulate_db_failure':True})
     aid=db.start_attempt('face',1)
-    assert db.finish_attempt(aid,Decision('granted','face_match',1))==('granted','face_match')
+    inspection=dict(camera_id=1,border_detected=True,border_confirmed=True,border_samples=5,quality_issue=None)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1),[dict(camera_id=1,result='face',presentation=inspection)])==('granted','face_match')
     assert len([r for r in card.records(True) if r['type']=='attempt'])==1
     restarted=ResilientDatabase(sql,dict(cfg,simulate_db_failure=True),card=card)
     restarted.health()
     assert not restarted.online and restarted.templates('test')[0]['embedding']==b'\x00\x00\x80?'
     restarted.set_flags({'simulate_db_failure':False});restarted.health();restarted.health()
     assert sql.records[aid]['decision']=='granted'
+    assert any(e['kind']=='presentation_checked' and e['details']==inspection for e in sql.records[aid]['events'])
     assert len([r for r in sql.records.values() if r['type']=='attempt'])==1
     assert not card.records(True)
     restarted.set_flags({'simulate_sd_failure':True});restarted.health()

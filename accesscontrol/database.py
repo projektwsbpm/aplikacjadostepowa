@@ -428,6 +428,8 @@ class Database:
                 cur.execute('''INSERT dbo.camera_observations(access_attempt_id,camera_id,candidate_user_id,match_score,face_count,result_code)
                     VALUES (?,?,?,?,?,?)''',aid,obs['camera_id'],obs.get('user_id'),obs.get('cosine'),obs.get('face_count',0),obs['result'])
             for obs in observations:
+                if 'presentation' in obs:
+                    self.event(cur,'presentation_checked',obs['presentation'],attempt=aid,camera=obs['camera_id'])
                 if 'antispoof' in obs:
                     self.event(cur,'antispoof_checked',obs['antispoof'],attempt=aid,camera=obs['camera_id'],
                                severity='warning' if obs['antispoof']['state']!='live' else 'info')

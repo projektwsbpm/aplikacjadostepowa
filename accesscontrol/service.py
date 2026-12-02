@@ -6,6 +6,7 @@ from .antispoof import AntiSpoofEngine, FrameGate, MODEL_NAME
 from .cameras import Camera, FaceEngine, quality_suspicion
 from .rules import Decision, decide_face
 from .night_mode import ScanImageCheck
+from .presentation import PresentationCheck
 
 
 class AccessService:
@@ -89,6 +90,9 @@ class AccessService:
             seen={}
             timestamps={}
             gate=FrameGate()
+            presentation=PresentationCheck()
+            pad_stop_at=None
+            border_rejected=False
             pad_rejected=False
             pad_seen=False
             pad_uncertain=False
@@ -104,11 +108,20 @@ class AccessService:
                     if frame is not None and stamp>timestamps.get(cid,0):
                         timestamps[cid]=stamp
                         obs=self.engine.observe(frame,cid,templates)
+                        inspection=presentation.update(obs,frame,stamp)
+                        if inspection:
+                            obs['presentation']=dict(camera_id=cid,**inspection)
+                        if inspection.get('quality_issue'):
+                            obs['result']=inspection['quality_issue']
                         if obs['result']=='face':
                             pad_seen=True
                             obs['antispoof']=self.antispoof.evaluate(frame,obs['box'],settings.get('antispoof_threshold',0.8))
                             pad_rejected |= obs['antispoof']['state']=='spoof'
                             pad_uncertain |= obs['antispoof']['state'] not in ('live','spoof')
+                            if obs['antispoof']['state']!='live':
+                                if pad_stop_at is None:
+                                    pad_stop_at=time.monotonic()+0.5
+                                border_rejected |= inspection.get('border_confirmed',False)
                         obs['pad_verified']=gate.update(obs,stamp)
                         observations.append(obs)
                         seen[cid]=obs
@@ -116,9 +129,12 @@ class AccessService:
                         observations.append(seen[cid])
                     elif frame is None:
                         gate.samples.pop(cid,None)
+                        presentation.samples.pop(cid,None)
                 faces=[o for o in observations if o['result']=='face']
-                verified=bool(faces) and all(o['pad_verified'] for o in faces)
-                if pad_rejected or pad_uncertain or any(o['result']=='multiple_faces' for o in observations) or verified:
+                quality_block=any(o['result'] in ('face_too_close','face_blurred') for o in observations)
+                verified=bool(faces) and not quality_block and all(o['pad_verified'] for o in faces)
+                pad_finished=pad_stop_at is not None and time.monotonic()>=pad_stop_at
+                if pad_finished or border_rejected or any(o['result']=='multiple_faces' for o in observations) or (verified and not pad_rejected and not pad_uncertain):
                     break
                 if (snapshots and all(s['frame'] is None for s in snapshots)
                         and image_check.confirmed
@@ -130,10 +146,16 @@ class AccessService:
             else:
                 if time.monotonic()>=deadline:
                     verified=False
-                if pad_rejected:
+                if border_rejected:
+                    decision=Decision('denied','presentation_border_suspected')
+                elif pad_rejected:
                     decision=Decision('denied','spoof_suspected')
                 elif any(o['result']=='multiple_faces' for o in observations):
                     decision=Decision('retry','multiple_faces')
+                elif any(o['result']=='face_too_close' for o in observations):
+                    decision=Decision('retry','face_too_close')
+                elif any(o['result']=='face_blurred' for o in observations):
+                    decision=Decision('retry','face_blurred')
                 elif pad_uncertain or (not verified and pad_seen):
                     decision=Decision('retry','antispoof_uncertain')
                 else:

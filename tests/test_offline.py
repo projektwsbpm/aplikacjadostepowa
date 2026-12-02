@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 from accesscontrol.sd_card import VirtualSD, CardError
-from accesscontrol.resilient import ResilientDatabase, utcnow
+from accesscontrol.resilient import ResilientDatabase, EntryStorageUnavailable, utcnow
 from accesscontrol.rules import Decision, HASHER
 from accesscontrol.config import DEFAULT_SETTINGS
 
@@ -107,5 +107,28 @@ def test_boot_minimum_and_wait_for_checks(tmp_path,monkeypatch):
     window.finish_boot_if_ready();assert window.booting
     window.boot_checks_done=True
     window.finish_boot_if_ready();assert not window.booting and window.tabs.currentIndex()==0
+    window.close();window.deleteLater();C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
+    globals()['_qt_app']=app
+
+
+def test_storage_failure_is_visible_on_controller_without_modal(tmp_path,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C
+    from accesscontrol import gui
+    monkeypatch.setattr(gui,'APP_DIR',tmp_path)
+    monkeypatch.setattr(gui,'load_config',lambda:{'controller_id':'test'})
+    app=W.QApplication.instance() or W.QApplication([])
+    window=gui.MainWindow()
+    sql=SQL();card=VirtualSD(tmp_path/'sd','test',key=Fernet.generate_key())
+    window.db=ResilientDatabase(sql,{'controller_id':'test'},card=card)
+    window.db.online=False
+    def unexpected_dialog(*args):
+        pytest.fail('Storage failure must stay on the controller, not in a modal')
+    monkeypatch.setattr(W.QMessageBox,'warning',unexpected_dialog)
+    window.reset_timer.start(1000)
+    window._done((None,True),None,EntryStorageUnavailable('SQL offline; SD unavailable'))
+    assert window.screen.text()=='System niedostępny —\nskontaktuj się\nz ochroną'
+    assert window.screen.color.name()=='#ef4444'
+    assert not window.reset_timer.isActive()
+    assert 'SQL offline; SD unavailable' in window.terminal.toPlainText()
     window.close();window.deleteLater();C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
     globals()['_qt_app']=app

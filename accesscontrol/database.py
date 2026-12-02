@@ -84,22 +84,32 @@ class Database:
     def test(self):
         return self.read('SELECT DB_NAME() AS database_name, @@VERSION AS server_version')[0]
 
-    def initialize(self, operator=None, create_database=False):
+    def initialize(self, operator=None, create_database=False, progress=None):
+        report=progress or (lambda message:None)
+        report('SQL: sprawdzanie parametrów inicjalizacji.')
         name = self.config['database']
         if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,127}', name):
             raise ValueError('Database name must use letters, digits and underscores, starting with a letter.')
         if create_database:
+            report('SQL: sprawdzanie istnienia bazy w master.')
             with self.connect(master=True, autocommit=True) as connection:
                 if not connection.execute('SELECT 1 FROM sys.databases WHERE name=?', name).fetchone():
                     connection.execute('CREATE DATABASE [' + name + ']')
+        report('SQL: łączenie z bazą i rozpoczęcie transakcji.')
         with self.transaction() as cur:
+            report('SQL: uzyskiwanie blokady schematu.')
             self.lock(cur, 'FaceAccessControl.Schema')
+            report('SQL: sprawdzanie uprawnień operatora w istniejącej bazie.')
             if cur.execute("SELECT OBJECT_ID('dbo.operators','U')").fetchval() is not None:
                 if cur.execute('SELECT COUNT(*) FROM dbo.operators').fetchval():
                     self.authorize(cur, operator, 'settings.manage')
+            report('SQL: aktualizacja schematu — 001_schema.')
             cur.execute(resource_path('sql/001_schema.sql').read_text(encoding='utf-8'))
+            report('SQL: aktualizacja schematu — 002_edge.')
             cur.execute(resource_path('sql/002_edge.sql').read_text(encoding='utf-8'))
+            report('SQL: aktualizacja schematu — 003_zones.')
             cur.execute(resource_path('sql/003_zones.sql').read_text(encoding='utf-8'))
+            report('SQL: uzupełnianie brakujących ról i ustawień; zachowanie istniejących danych.')
             self.seed_zone_permissions(cur)
             for code, description in PERMISSIONS.items():
                 cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)', code, code, description)
@@ -117,6 +127,7 @@ class Database:
             if not cur.execute('SELECT COUNT(*) FROM dbo.settings_revisions').fetchval():
                 self.write_settings(cur, DEFAULT_SETTINGS, None)
             self.event(cur, 'schema_initialized', {'version': 1}, operator=operator)
+            report('SQL: zatwierdzanie transakcji inicjalizacji.')
 
     @staticmethod
     def write_settings(cur, settings, operator):

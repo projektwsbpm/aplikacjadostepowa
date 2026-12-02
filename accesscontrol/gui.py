@@ -12,6 +12,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from . import __version__
 from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
 from .database import Database
+from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
 from .boot import boot_system
 from .cameras import detect_devices
@@ -48,6 +49,7 @@ class Bus(C.QObject):
     done=C.Signal(object,object,object)
     scan_event=C.Signal(object)
     health_event=C.Signal(str,str)
+    sql_stage=C.Signal(str)
 
 
 def button(text,callback):
@@ -134,6 +136,7 @@ class MainWindow(W.QMainWindow):
         self.bus.done.connect(self._done)
         self.bus.scan_event.connect(self.show_scan_event)
         self.bus.health_event.connect(self.show_health_event)
+        self.bus.sql_stage.connect(self.show_sql_stage)
         APP_DIR.mkdir(parents=True,exist_ok=True)
         self.logger=logging.getLogger('accesscontrol')
         self.logger.setLevel(logging.INFO)
@@ -188,6 +191,10 @@ class MainWindow(W.QMainWindow):
     @C.Slot(str,str)
     def show_health_event(self, message, kind):
         self.log(label(message),kind)
+
+    @C.Slot(str)
+    def show_sql_stage(self,message):
+        self.log(message,'technical',persist=False)
 
     def begin_boot(self):
         self.log('BOOT: rozpoczęcie autotestu systemu (minimum 10 sekund).','info')
@@ -309,8 +316,8 @@ class MainWindow(W.QMainWindow):
                 W.QMessageBox.warning(self,'Operacja nie powiodła się',error_text(exc))
         self.apply_permissions()
 
-    def log(self,message,kind='info'):
-        self.logger.info('%s %s',kind.upper(),message)
+    def log(self,message,kind='info',persist=True):
+        if persist: self.logger.info('%s %s',kind.upper(),message)
         colors={'success':'#4ade80','error':'#f87171','info':'#facc15','technical':'#60a5fa'}
         scroll=self.terminal.verticalScrollBar()
         follow=scroll.value()>=scroll.maximum()-4
@@ -618,14 +625,27 @@ class MainWindow(W.QMainWindow):
                     trust_certificate=self.trust.isChecked())
 
     def connect_db(self,initialize=False):
+        if self.busy or self.health_busy or self.camera_log_busy or self.power_log_busy:
+            self.log('Połączenie SQL: poczekaj na zakończenie trwającej operacji.','info')
+            return
         cfg=self.config_values()
-        sql=Database(cfg,self.password.text())
-        db=ResilientDatabase(sql,cfg,self.bus.health_event.emit)
+        password=self.password.text()
         op=self.operator
         create=self.create_db.isChecked()
+        self.log('SQL: żądanie inicjalizacji bazy.' if initialize else 'SQL: żądanie połączenia.','technical')
+        def report(message):
+            # Write synchronously before native calls; UI delivery is queued.
+            self.logger.info('TECHNICAL %s',message)
+            self.bus.sql_stage.emit(message)
         def work():
+            if not cfg.get('server') or not cfg.get('database'):
+                raise ValueError('Podaj serwer SQL i nazwę bazy danych.')
             if initialize:
-                sql.initialize(op,create)
+                initialize_database(cfg,password,op,create,report)
+            report('SQL: przygotowanie połączenia i lokalnej karty SD.')
+            sql=Database(cfg,password)
+            db=ResilientDatabase(sql,cfg,self.bus.health_event.emit)
+            report('SQL: odczyt danych i sprawdzenie magazynu lokalnego.')
             db.health()
             db.settings()
             return db
@@ -634,7 +654,7 @@ class MainWindow(W.QMainWindow):
                 self.service.stop_cameras()
             self.db=database
             self.config=cfg
-            self.service=AccessService(db,cfg)
+            self.service=AccessService(database,cfg)
             self.restore_cameras_pending=bool(cfg.get('cameras'))
             self.mode_label.clear()
             save_config(cfg)
@@ -644,7 +664,7 @@ class MainWindow(W.QMainWindow):
                 except Exception as exc:
                     self.log('Nie udało się zapisać hasła: '+str(exc),'error')
             self.connection_label.setText(f"Połączono: {cfg['database']}")
-            self.log('SQL online.' if db.online else 'SQL offline — lokalna kopia na SD.','success' if db.online else 'info')
+            self.log('SQL online.' if database.online else 'SQL offline — lokalna kopia na SD.','success' if database.online else 'info')
             self.refresh()
         self.run(work,done)
 
@@ -964,7 +984,7 @@ class MainWindow(W.QMainWindow):
             dialog.setWindowTitle('Możliwości kamery — '+device['name'])
             dialog.setMinimumWidth(550)
             form=W.QFormLayout(dialog)
-            info=W.QLabel('Tryby zgłoszone przez sterownik. Po uruchomieniu kamer sprawdź odczyt rzeczywisty poniżej ustawień. Autofokus pomaga ustawić ostrość; nie potwierdza żywej twarzy.')
+            info=W.QLabel('Lista obejmuje granice zakresów sterownika i pośrednie FPS do sprawdzenia (np. 50). Po uruchomieniu sprawdź odczyt sterownika i zmierzone FPS; wybór nie gwarantuje uzyskania tej liczby klatek. Autofokus pomaga ustawić ostrość; nie potwierdza żywej twarzy.')
             info.setWordWrap(True);form.addRow(info)
             modes=ComboBox()
             modes.addItem('Domyślny: żądaj 640 × 480 / 30 FPS',None)
@@ -1179,7 +1199,7 @@ class MainWindow(W.QMainWindow):
             if snapshot.get('mode_warning'):line+=' · '+snapshot['mode_warning']
             camera_lines.append(line)
         self.camera_state.setText('\n'.join(camera_lines) or 'Kamery nie są uruchomione')
-        if not self.camera_log_busy:
+        if not self.camera_log_busy and not self.busy:
             changes=self.service.camera_changes(self.settings)
             if changes:
                 db=self.db

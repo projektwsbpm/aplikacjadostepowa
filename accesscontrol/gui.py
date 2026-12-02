@@ -964,6 +964,22 @@ class MainWindow(W.QMainWindow):
         self.run(lambda:db.save_settings(op,settings),lambda _:self.mutated('Zapisano nową wersję ustawień.'))
 
     def restore_default_settings(self):
+        dialog=W.QMessageBox(self)
+        dialog.setIcon(W.QMessageBox.Warning)
+        dialog.setWindowTitle('Przywrócenie ustawień domyślnych')
+        dialog.setText('Czy przywrócić domyślne ustawienia działania?')
+        dialog.setInformativeText(
+            'Zostaną przywrócone domyślne progi rozpoznawania i ochrony przed zdjęciem lub ekranem, '
+            'limity prób PIN, czasy oraz okres przechowywania historii.\n\n'
+            'Użytkownicy, wzorce twarzy, PIN-y, operatorzy, role, strefy i zapisane logi nie zostaną usunięte. '
+            'Konfiguracja połączenia z bazą oraz kamer pozostanie bez zmian.')
+        restore=dialog.addButton('Przywróć domyślne',W.QMessageBox.AcceptRole)
+        cancel=dialog.addButton('Anuluj',W.QMessageBox.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() is not restore:
+            return
         db,op=self.db,self.operator
         self.run(lambda:db.save_settings(op,dict(DEFAULT_SETTINGS)),
                  lambda _:self.mutated('Przywrócono i zapisano domyślne progi, czasy oraz pozostałe ustawienia działania.'))

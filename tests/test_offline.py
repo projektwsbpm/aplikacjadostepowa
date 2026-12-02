@@ -13,7 +13,7 @@ from accesscontrol.config import DEFAULT_SETTINGS
 def snapshot():
     return dict(revision=1,settings=dict(DEFAULT_SETTINGS),users=[dict(id=1,first_name='Test',last_name='Person',status='active',pin_verifier=HASHER.hash('5937'))],
         templates=[dict(user_id=1,status='active',model_identifier='test',embedding='AACAPw==',embedding_dimension=1)],
-        operators=[dict(id=1,role_id=1,display_name='Admin',role_name='Administrator')],permissions=[dict(operator_id=1,code='settings.manage')],roles=[],role_codes=[],cameras=[],recent_pin=[])
+        operators=[dict(id=1,role_id=1,display_name='Admin',role_name='Administrator')],permissions=[dict(operator_id=1,code='settings.manage')],roles=[],role_codes=[],cameras=[],recent_pin=[],user_zones=[{'user_id':1,'zone_id':1}],controller_zones=[])
 
 
 class SQL:
@@ -132,3 +132,19 @@ def test_storage_failure_is_visible_on_controller_without_modal(tmp_path,monkeyp
     assert 'SQL offline; SD unavailable' in window.terminal.toPlainText()
     window.close();window.deleteLater();C.QCoreApplication.sendPostedEvents(None,C.QEvent.DeferredDelete)
     globals()['_qt_app']=app
+
+
+def test_zone_access_offline_multiple_zones_and_pin(tmp_path):
+    sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    cid=str(uuid.uuid4());sql.data['controller_zones']=[dict(controller_id=cid,zone_id=3)]
+    sql.data['user_zones']=[dict(user_id=1,zone_id=z) for z in (1,2,3)]
+    db=ResilientDatabase(sql,{'controller_id':cid},card=card);db.health();db.set_flags({'simulate_db_failure':True})
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))[0]=='granted'
+    sql.data['user_zones']=[dict(user_id=1,zone_id=1)]
+    db.set_flags({'simulate_db_failure':False});db.health();db.set_flags({'simulate_db_failure':True})
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))==('denied','zone_denied')
+    assert any(e['kind']=='zone_access_alert' and e['recipients']==['security'] for r in card.records() if r['id']==aid for e in r['events'])
+    aid=db.start_attempt('pin',1)
+    assert db.submit_pin(aid,'5937',DEFAULT_SETTINGS)==('denied','zone_denied')

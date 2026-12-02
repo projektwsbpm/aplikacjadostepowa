@@ -75,6 +75,26 @@ def test_sql_end_to_end(tmp_path):
         assert any(r.get('transition')=='controller_restored' for r in db.check_controller_heartbeats())
         db.heartbeat(controller_id,'Test controller',True)
         assert any(r.get('transition')=='controller_offline' for r in db.check_controller_heartbeats())
+        zone_entries=[]
+        db.save_user_zones(admin,person,[1,2,3])
+        db.save_controller_zone(admin,controller_id,2);edge.health()
+        zid=edge.start_attempt('face',1);zone_entries.append(zid)
+        assert edge.finish_attempt(zid,Decision('granted','face_match',person))[0]=='granted'
+        db.save_user_zones(admin,person,[1]);edge.health()
+        zid=edge.start_attempt('face',1);zone_entries.append(zid)
+        assert edge.finish_attempt(zid,Decision('granted','face_match',person))==('denied','zone_denied')
+        assert db.read("SELECT COUNT(*) AS n FROM dbo.notifications n JOIN dbo.system_events e ON n.event_id=e.id WHERE e.event_type='zone_access_alert' AND n.recipient_type='security'")[0]['n']==1
+        zid=edge.start_attempt('pin',1);zone_entries.append(zid)
+        assert edge.submit_pin(zid,'5937',DEFAULT_SETTINGS)==('denied','zone_denied')
+        db.save_controller_zone(admin,controller_id,1);edge.health()
+        assert db.people(admin)[0]['zone_ids']=='1'
+        with db.transaction() as cur:
+            for zid in zone_entries:
+                aid=cur.execute('SELECT sql_id FROM dbo.edge_records WHERE record_id=?',zid).fetchval()
+                cur.execute('DELETE dbo.notifications WHERE event_id IN (SELECT id FROM dbo.system_events WHERE access_attempt_id=?)',aid)
+                cur.execute('DELETE dbo.system_events WHERE access_attempt_id=?',aid)
+                cur.execute('DELETE dbo.access_attempts WHERE id=?',aid)
+                cur.execute('DELETE dbo.edge_records WHERE record_id=?',zid)
         # Restore the baseline expected by the legacy workflow below.
         with db.transaction() as cur:
             eid=cur.execute('SELECT sql_id FROM dbo.edge_records WHERE record_id=?',entry).fetchval()
@@ -106,6 +126,10 @@ def test_sql_end_to_end(tmp_path):
         assert len(db.history(viewer))==4
         with pytest.raises(PermissionError):
             db.delete_person(viewer,person)
+        with pytest.raises(PermissionError):
+            db.save_user_zones(viewer,person,[2])
+        with pytest.raises(PermissionError):
+            db.save_controller_zone(viewer,controller_id,3)
         db.save_conflict(admin,'users.edit','users.delete')
         with pytest.raises(ValueError):
             db.save_role(admin,'Invalid role',['users.edit','users.delete'])

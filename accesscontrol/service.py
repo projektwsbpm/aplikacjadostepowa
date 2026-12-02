@@ -5,6 +5,7 @@ from .config import model_directory
 from .antispoof import AntiSpoofEngine, FrameGate, MODEL_NAME
 from .cameras import Camera, FaceEngine, quality_suspicion
 from .rules import Decision, decide_face
+from .night_mode import ScanImageCheck
 
 
 class AccessService:
@@ -44,7 +45,7 @@ class AccessService:
         states=self.snapshots(settings)
         return len(states)==2 and all(s['state']=='unavailable' for s in states)
 
-    def scan(self):
+    def scan(self, progress=None):
         if self.pending:
             self.cancel_pending('cancelled')
         self.cancel.clear()
@@ -67,6 +68,23 @@ class AccessService:
             if not templates:
                 raise ValueError('Enroll at least one face for the current recognition model.')
             deadline=time.monotonic()+settings['scan_timeout_seconds']
+            image_check=ScanImageCheck()
+            extended=set()
+            def check_images(snapshots):
+                nonlocal deadline
+                now=time.monotonic()
+                for snapshot,kind in image_check.update(snapshots,now):
+                    cid=snapshot['device']['id']
+                    if kind=='camera_night_mode' and cid not in extended:
+                        # Give this attempt its own five seconds, even if the camera
+                        # was covered before entry or the configured scan is shorter.
+                        deadline=max(deadline,now+5.25)
+                        extended.add(cid)
+                    recipients=('service',) if kind=='camera_scan_obscured' else ()
+                    details={'camera':snapshot['device'].get('name',str(cid))}
+                    self.db.camera_event(cid,kind,details,recipients)
+                    if progress:
+                        progress((kind,details,recipients))
             observations=[]
             seen={}
             timestamps={}
@@ -77,6 +95,7 @@ class AccessService:
             verified=False
             while time.monotonic()<deadline and not self.cancel.is_set():
                 snapshots=self.snapshots(settings)
+                check_images(snapshots)
                 observations=[]
                 for snapshot in snapshots:
                     frame=snapshot['frame']
@@ -101,6 +120,10 @@ class AccessService:
                 verified=bool(faces) and all(o['pad_verified'] for o in faces)
                 if pad_rejected or pad_uncertain or any(o['result']=='multiple_faces' for o in observations) or verified:
                     break
+                if (snapshots and all(s['frame'] is None for s in snapshots)
+                        and image_check.confirmed
+                        and all(not s.get('image_issue') or s['device']['id'] in image_check.confirmed for s in snapshots)):
+                    break
                 self.cancel.wait(0.15)
             if self.cancel.is_set():
                 decision=Decision('retry','cancelled')
@@ -118,7 +141,10 @@ class AccessService:
                 if decision.reason=='no_usable_face':
                     current=self.snapshots(settings)
                     if current and all(s['frame'] is None for s in current):
-                        reason='camera_image_blocked' if any(s.get('image_issue') for s in current) else 'camera_unavailable'
+                        # Confirm only after the scan-local five-second interval.
+                        check_images(current)
+                        reason=('camera_shutter_suspected' if image_check.confirmed else
+                                'camera_image_blocked' if any(s.get('image_issue') for s in current) else 'camera_unavailable')
                         decision=Decision('retry',reason)
             outcome,reason=self.db.finish_attempt(aid,decision,observations or list(seen.values()))
             if outcome=='pending':
@@ -212,6 +238,9 @@ class AccessService:
         for snapshot in self.snapshots(settings):
             cid=snapshot['device']['id']
             state=snapshot['state']
+            # Dark-image simulation belongs to scan(), not the idle/enrollment timer.
+            if snapshot.get('image_issue'):
+                continue
             if self.last_states.get(cid)!=state:
                 self.last_states[cid]=state
                 recipients=('service',) if state in ('unavailable','obscured') else ()

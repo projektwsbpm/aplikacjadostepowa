@@ -2,9 +2,6 @@
 import json
 
 SETTING_LABELS = {
-    'emergency_power':'System pracuje na zasilaniu awaryjnym',
-    'primary_power_restored':'Przywrócono zasilanie podstawowe',
-    'observed_at':'Czas wykrycia (UTC)',
     'antispoof_threshold':'Próg antyspoofingu (wynik modelu 0,50–0,99)',
     'face_grant_threshold':'Próg zatwierdzenia twarzy',
     'face_pin_threshold':'Próg żądania PIN-u',
@@ -18,9 +15,6 @@ SETTING_LABELS = {
     'access_history_retention_years':'Okres przechowywania historii (lata)',
 }
 PERMISSION_LABELS = {
-    'emergency_power':'System pracuje na zasilaniu awaryjnym',
-    'primary_power_restored':'Przywrócono zasilanie podstawowe',
-    'observed_at':'Czas wykrycia (UTC)',
     'users.view':'Podgląd osób','users.create':'Dodawanie osób',
     'users.edit':'Edycja osób i rejestracja twarzy','users.delete':'Usuwanie osób',
     'pins.change':'Zmiana PIN-u','pins.test':'Sprawdzanie PIN-u',
@@ -29,6 +23,9 @@ PERMISSION_LABELS = {
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
 LABELS = {
+    'camera_night_mode':'Wykryto czarny lub jednolicie szary obraz — przełączenie w tryb nocny (symulacja)',
+    'camera_scan_obscured':'Nie wykryto obrazu przez 5 sekund — kamera może być zasłonięta przysłoną',
+    'camera_shutter_suspected':'Nie wykryto obrazu — sprawdź, czy kamera jest zasłonięta przysłoną',
     'emergency_power':'System pracuje na zasilaniu awaryjnym',
     'primary_power_restored':'Przywrócono zasilanie podstawowe',
     'observed_at':'Czas wykrycia (UTC)',

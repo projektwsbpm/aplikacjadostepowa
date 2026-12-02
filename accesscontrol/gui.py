@@ -39,6 +39,7 @@ class DoubleSpinBox(NoWheelMixin, W.QDoubleSpinBox):
 
 class Bus(C.QObject):
     done=C.Signal(object,object,object)
+    scan_event=C.Signal(object)
 
 
 def button(text,callback):
@@ -113,6 +114,7 @@ class MainWindow(W.QMainWindow):
         self.restore_cameras_pending=False
         self.bus=Bus(self)
         self.bus.done.connect(self._done)
+        self.bus.scan_event.connect(self.show_scan_event)
         APP_DIR.mkdir(parents=True,exist_ok=True)
         self.logger=logging.getLogger('accesscontrol')
         self.logger.setLevel(logging.INFO)
@@ -824,8 +826,16 @@ class MainWindow(W.QMainWindow):
             return
         self.reset_timer.stop()
         self.display('Skanowanie…','#60a5fa')
-        self.run(self.service.scan,self.show_result)
+        self.run(lambda:self.service.scan(self.bus.scan_event.emit),self.show_result)
         self.cancel_button.setEnabled(True)
+
+    @C.Slot(object)
+    def show_scan_event(self,event):
+        kind,details,recipients=event
+        message=label(kind)+': '+details['camera']
+        if recipients:
+            message+='; powiadomienia (symulacja): '+', '.join(label(r) for r in recipients)
+        self.log(message,'error' if recipients else 'info')
 
     def show_result(self,result):
         outcome,reason=result['outcome'],result['reason']

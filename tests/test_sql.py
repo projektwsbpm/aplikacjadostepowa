@@ -56,6 +56,9 @@ def test_sql_end_to_end(tmp_path):
         import copy
         card=VirtualSD(tmp_path/'sd','integration',key=Fernet.generate_key())
         controller_id=str(uuid.uuid4())
+        # Offline authorization requires an explicitly assigned, cached controller zone.
+        db.heartbeat(controller_id,'Test controller')
+        db.save_controller_zone(admin,controller_id,1)
         edge=ResilientDatabase(db,dict(db.config,controller_id=controller_id),card=card)
         edge.health()
         edge.set_flags({'simulate_db_failure':True})

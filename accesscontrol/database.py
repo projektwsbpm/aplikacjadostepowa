@@ -169,10 +169,14 @@ class Database:
         with self.transaction() as cur:
             self.authorize(cur,operator,'controllers.zones')
             self.lock(cur,'FaceAccessControl.Credentials')
-            if zone_id not in (1,2,3) or not cur.execute('SELECT 1 FROM dbo.controller_heartbeats WHERE controller_id=?',controller_id).fetchone():
+            controller=cur.execute('SELECT c.name,COALESCE(z.zone_id,1) FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id WHERE c.controller_id=?',controller_id).fetchone()
+            if zone_id not in (1,2,3) or not controller:
                 raise ValueError('Wybierz zarejestrowany manipulator i strefę.')
             cur.execute('UPDATE dbo.controller_zones SET zone_id=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_zones VALUES (?,?)',zone_id,controller_id,controller_id,zone_id)
-            self.event(cur,'controller_zone_changed',{'controller_id':str(controller_id),'zone_id':zone_id},operator)
+            actor=cur.execute('SELECT display_name,login FROM dbo.operators WHERE id=?',operator).fetchone()
+            self.event(cur,'controller_zone_changed',{'controller_id':str(controller_id),
+                'controller_name':controller[0],'previous_zone_id':int(controller[1]),'zone_id':zone_id,
+                'operator_name':actor[0],'operator_login':actor[1]},operator)
 
     def save_user_zones(self, operator, user, zones):
         with self.transaction() as cur:

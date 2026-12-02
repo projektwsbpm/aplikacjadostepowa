@@ -141,6 +141,11 @@ def details_text(value):
         except (ValueError,TypeError):
             return label(value)
     if isinstance(value,dict):
+        if {'controller_name','previous_zone_id','zone_id','operator_name','operator_login'} <= value.keys():
+            from .zones import zone_title
+            return (f"Manipulator {value['controller_name']} przypisano do strefy {zone_title(value['zone_id'])}. "
+                    f"Poprzednia strefa: {zone_title(value['previous_zone_id'])}. "
+                    f"Zmiany dokonał: {value['operator_name']} ({value['operator_login']}).")
         return '; '.join(f'{label(k)}: {details_text(v)}' for k,v in value.items())
     if isinstance(value,list):
         return ', '.join(details_text(v) for v in value)

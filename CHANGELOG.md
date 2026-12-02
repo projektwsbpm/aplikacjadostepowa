@@ -1,3 +1,10 @@
+# 1.2.0
+
+- Add three access zones, multi-zone user checkboxes and per-controller assignment.
+- Simulate a security alert for a recognized face attempting access outside its assigned zones, including offline journaling.
+- Enforce zone membership for face and PIN entry online and from the encrypted offline snapshot.
+- Add independent role permissions for user-zone and controller-zone management; migrate existing users/controllers to zone 1.
+
 # 1.1.2
 
 - Keep boot diagnostics limited to events since application startup; do not replay older SQL events after boot or reconnect.

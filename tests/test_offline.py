@@ -218,3 +218,20 @@ def test_offline_missing_or_invalid_controller_zone_never_defaults_to_one(tmp_pa
     assert db.finish_attempt(aid,Decision('granted','face_match',1))==('denied','controller_zone_unknown')
     aid=db.start_attempt('pin',1)
     assert db.submit_pin(aid,'5937',DEFAULT_SETTINGS)==('denied','controller_zone_unknown')
+
+
+def test_ambiguous_pin_selects_matched_account_and_checks_its_zone(tmp_path):
+    sql = SQL()
+    for uid, pin in [(2, '4826'), (3, '6284')]:
+        sql.data['users'].append(dict(id=uid, first_name='Test', last_name=str(uid),
+                                      status='active', pin_verifier=HASHER.hash(pin)))
+    card = VirtualSD(tmp_path, 'test', key=Fernet.generate_key())
+    db = ResilientDatabase(sql, {'controller_id': DEFAULT_CONTROLLER}, card=card)
+    db.health()
+    db.set_flags({'simulate_db_failure': True})
+    for pin, expected in [('5937','pin_match'), ('4826','zone_denied'), ('6284','invalid_pin')]:
+        aid = db.start_attempt('face', 1)
+        decision = Decision('pending', 'ambiguous_face_pin', needs_pin=True, candidate_ids=(1, 2))
+        assert db.finish_attempt(aid, decision)[0] == 'pending'
+        assert db.submit_pin(aid, pin, DEFAULT_SETTINGS)[1] == expected
+        assert any(e['details'].get('candidate_ids') == [1, 2] for e in db.attempts[aid]['events'])

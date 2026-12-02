@@ -24,6 +24,18 @@ def test_sql_end_to_end(tmp_path):
         power_notices=db.read("SELECT e.event_type,n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type IN ('emergency_power','primary_power_restored')")
         assert {(r['event_type'],r['recipient_type'],r['status']) for r in power_notices} == {
             (kind,recipient,'simulated') for kind in ('emergency_power','primary_power_restored') for recipient in ('client','service')}
+        from datetime import datetime, timedelta
+        cutoff=datetime.utcnow()-timedelta(days=1)
+        with db.transaction() as cur:
+            cur.execute("UPDATE dbo.system_events SET created_at=? WHERE event_type='emergency_power'",cutoff-timedelta(hours=1))
+        live=db.events(admin,since=cutoff)
+        assert not any(e['event_type']=='emergency_power' for e in live)
+        assert any(e['event_type']=='primary_power_restored' for e in live)
+        archive=db.events(admin,until=cutoff,event_types=['emergency_power'])
+        assert len(archive)==2 and all(e['event_type']=='emergency_power' for e in archive)
+        assert db.events(admin,event_types=[])==[]
+        assert 'emergency_power' in db.event_types(admin)
+        assert db.events(admin,until=cutoff,event_types=['emergency_power'],offset=1,limit=1)==archive[1:]
         db.record_start_spam()
         notices=db.read("SELECT n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type='login_start_spam'")
         assert notices==[{'recipient_type':'security','status':'simulated'}]

@@ -78,6 +78,13 @@ def test_sql_end_to_end(tmp_path):
         zone_entries=[]
         db.save_user_zones(admin,person,[1,2,3])
         db.save_controller_zone(admin,controller_id,2);edge.health()
+        from accesscontrol.polish import details_text
+        assignment=db.events(admin,event_types=['controller_zone_changed'])[0]
+        text=details_text(assignment['details_json'])
+        assert 'Manipulator Test controller przypisano do strefy 2' in text
+        assert 'Poprzednia strefa: 1' in text
+        assert 'Zmiany dokonał:' in text
+        assert db.operators()[0]['login'] in text
         zid=edge.start_attempt('face',1);zone_entries.append(zid)
         assert edge.finish_attempt(zid,Decision('granted','face_match',person))[0]=='granted'
         db.save_user_zones(admin,person,[1]);edge.health()
@@ -87,6 +94,8 @@ def test_sql_end_to_end(tmp_path):
         zid=edge.start_attempt('pin',1);zone_entries.append(zid)
         assert edge.submit_pin(zid,'5937',DEFAULT_SETTINGS)==('denied','zone_denied')
         db.save_controller_zone(admin,controller_id,1);edge.health()
+        text=details_text(db.events(admin,event_types=['controller_zone_changed'])[0]['details_json'])
+        assert 'do strefy 1' in text and 'Poprzednia strefa: 2' in text
         assert db.people(admin)[0]['zone_ids']=='1'
         with db.transaction() as cur:
             for zid in zone_entries:

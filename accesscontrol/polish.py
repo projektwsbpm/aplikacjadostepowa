@@ -2,6 +2,9 @@
 import json
 
 SETTING_LABELS = {
+    'emergency_power':'System pracuje na zasilaniu awaryjnym',
+    'primary_power_restored':'Przywrócono zasilanie podstawowe',
+    'observed_at':'Czas wykrycia (UTC)',
     'antispoof_threshold':'Próg antyspoofingu (wynik modelu 0,50–0,99)',
     'face_grant_threshold':'Próg zatwierdzenia twarzy',
     'face_pin_threshold':'Próg żądania PIN-u',
@@ -15,6 +18,9 @@ SETTING_LABELS = {
     'access_history_retention_years':'Okres przechowywania historii (lata)',
 }
 PERMISSION_LABELS = {
+    'emergency_power':'System pracuje na zasilaniu awaryjnym',
+    'primary_power_restored':'Przywrócono zasilanie podstawowe',
+    'observed_at':'Czas wykrycia (UTC)',
     'users.view':'Podgląd osób','users.create':'Dodawanie osób',
     'users.edit':'Edycja osób i rejestracja twarzy','users.delete':'Usuwanie osób',
     'pins.change':'Zmiana PIN-u','pins.test':'Sprawdzanie PIN-u',
@@ -23,6 +29,9 @@ PERMISSION_LABELS = {
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
 LABELS = {
+    'emergency_power':'System pracuje na zasilaniu awaryjnym',
+    'primary_power_restored':'Przywrócono zasilanie podstawowe',
+    'observed_at':'Czas wykrycia (UTC)',
     'login':'Login','display_name':'Nazwa operatora','role_name':'Rola','name':'Nazwa roli','role_type':'Typ roli',
     'antispoof_checked':'Weryfikacja antyspoofingowa',
     'spoof_suspected':'Podejrzenie zdjęcia lub ekranu — odmowa wejścia',

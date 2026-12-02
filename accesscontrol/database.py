@@ -402,6 +402,14 @@ class Database:
                     self.event(cur,'pin_failure_limit',{'failures':failures},attempt=aid,severity='error',recipients=('security',))
             return outcome,reason
 
+    def record_power_event(self, kind, observed_at):
+        if kind not in ('emergency_power','primary_power_restored'):
+            raise ValueError('Unknown power event')
+        with self.transaction() as cur:
+            self.event(cur,kind,{'observed_at':observed_at},
+                       severity='warning' if kind=='emergency_power' else 'info',
+                       recipients=('client','service'))
+
     def record_start_spam(self):
         with self.transaction() as cur:
             self.event(cur,'login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30},

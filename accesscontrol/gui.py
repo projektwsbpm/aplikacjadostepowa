@@ -13,6 +13,8 @@ from .database import Database
 from .cameras import detect_devices
 from .service import AccessService
 from .input_guard import StartRequestGuard
+from .power import PowerMonitor, read_ac_power
+from datetime import datetime, timezone
 from .controller_widgets import StatusRing, CameraSymbols
 from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
 
@@ -104,6 +106,10 @@ class MainWindow(W.QMainWindow):
         self.seen_events=set()
         self.camera_log_busy=False
         self.start_guard=StartRequestGuard()
+        self.power_monitor=PowerMonitor()
+        self.power_events=[]
+        self.power_log_busy=False
+        self.power_retry_at=0.0
         self.restore_cameras_pending=False
         self.bus=Bus(self)
         self.bus.done.connect(self._done)
@@ -853,7 +859,32 @@ class MainWindow(W.QMainWindow):
         elif self.service.pending:
             self.run(self.service.cancel_pending,lambda _:self.show_result(dict(outcome='retry',reason='cancelled')))
 
+    def poll_power(self):
+        kind=self.power_monitor.update(read_ac_power())
+        if kind:
+            self.power_events.append((kind,datetime.now(timezone.utc).isoformat()))
+            self.log(label(kind),'info' if kind=='emergency_power' else 'success')
+        if not self.db or not self.power_events or self.power_log_busy or time.monotonic()<self.power_retry_at:
+            return
+        db=self.db
+        event=self.power_events[0]
+        self.power_log_busy=True
+        def record():
+            try:
+                db.record_power_event(*event)
+            finally:
+                # Failed writes stay queued; avoid retrying every timer tick.
+                self.power_retry_at=time.monotonic()+30
+                self.power_log_busy=False
+        def recorded(_):
+            self.power_events.pop(0)
+            self.power_retry_at=0.0
+            self.log(label(event[0])+' — powiadomiono klienta i serwis (symulacja).',
+                     'info' if event[0]=='emergency_power' else 'success')
+        self.run(record,recorded,exclusive=False)
+
     def tick(self):
+        self.poll_power()
         if not self.service:
             return
         snapshots=self.service.snapshots(self.settings)

@@ -146,6 +146,10 @@ class ResilientDatabase:
                     self.sql.heartbeat(self.config['controller_id'],self.config.get('controller_name','Manipulator'),bool(self.config.get('simulate_controller_offline')))
             except Exception as exc:
                 if self._connection_error(exc): self._down()
+                elif isinstance(exc,OSError):
+                    # Background health checks report once in diagnostics, not
+                    # a repeating modal dialog when SQL and SD are both down.
+                    self._state('sd_unavailable',True)
                 else: raise
             return self.online
 

@@ -29,3 +29,13 @@ Monitor działa niezależnie od aplikacji manipulatora. Zamknięty monitor nie p
 ## Diagnostyka i historia (od 1.1.2)
 
 Główna diagnostyka pokazuje boot i zdarzenia od bieżącego uruchomienia. Odświeżenie ani powrót SQL nie dopisują wcześniejszych zdarzeń do tego widoku. Przycisk „Przeglądaj historię logów” otwiera osobne archiwum zdarzeń SQL. Wybierz lokalne daty Od–Do (dla jednego dnia ustaw tę samą datę), zaznacz typy zdarzeń w rozwijanym menu i kliknij „Pokaż / odśwież”. Wyniki mają strony po 500 wpisów. Historia wymaga połączenia z SQL i uprawnienia do diagnostyki; nie czyści ani nie modyfikuje zapisanych danych.
+
+## Strefy dostępu (od 1.2.0)
+
+Strefy testowe: 1 — Wejście główne, 2 — Biura, 3 — Zaplecze techniczne. Przy dodawaniu osoby zaznacz checkboxy jednej, dwóch lub trzech stref. Późniejsze zmiany: zaznacz osobę i kliknij „Strefy użytkownika”. Brak zaznaczeń oznacza brak dostępu do wszystkich stref. Pod panelem operatorów znajduje się przypisanie zarejestrowanego manipulatora do jednej strefy.
+
+Role mają niezależne uprawnienia „Przypisywanie użytkowników do stref” oraz „Zmiana strefy manipulatora”. Pierwsze wymaga też podglądu osób. Administrator ma oba uprawnienia. Operator tworzący osobę bez prawa przypisywania stref tworzy ją bez dostępu — uprawniony operator musi później przypisać strefy.
+
+Aktualizacja przypisuje dotychczasowe osoby i manipulatory do strefy 1. Pierwsze uruchomienie nowej wersji wymaga połączenia z SQL, aby zaktualizować schemat i kopię SD. Przy kolejnych awariach SQL działają ostatnie zsynchronizowane przypisania. Zmiany innych stanowisk trafiają do manipulatora przy odświeżeniu połączenia; podczas braku łączności dopiero po jej odzyskaniu. PIN nie omija kontroli stref. Na manipulatorze pozostaje „Odmowa dostępu”, a przyczyna „Brak dostępu do strefy manipulatora” pojawia się w diagnostyce.
+
+Rozpoznanie twarzy użytkownika bez uprawnienia do strefy powoduje dodatkowy alert do ochrony (symulacja), z identyfikatorem użytkownika, manipulatora i strefy. Alerty offline zapisują się na SD i synchronizują po powrocie SQL.

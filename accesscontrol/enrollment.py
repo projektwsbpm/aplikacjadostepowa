@@ -32,11 +32,19 @@ class EnrollmentDialog(W.QDialog):
         self.pin=W.QLineEdit()
         self.pin.setEchoMode(W.QLineEdit.Password)
         self.pin.setMaxLength(8)
+        self.zone_fields={}
         if creating:
             form=W.QFormLayout()
             form.addRow('Imię',self.first)
             form.addRow('Nazwisko',self.last)
             form.addRow('Unikalny PIN (4–8 cyfr)',self.pin)
+            from .zones import ZONES,zone_title
+            for zone in ZONES:
+                field=W.QCheckBox(zone_title(zone))
+                field.setChecked(zone==1 and 'users.zones' in getattr(parent,'permissions',set()))
+                field.setEnabled('users.zones' in getattr(parent,'permissions',set()))
+                self.zone_fields[zone]=field
+                form.addRow('Dostęp do strefy',field)
             layout.addLayout(form)
         # Reuse wheel-safe selector without introducing a module import cycle.
         from .gui import ComboBox

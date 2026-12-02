@@ -99,6 +99,8 @@ class Database:
                     self.authorize(cur, operator, 'settings.manage')
             cur.execute(resource_path('sql/001_schema.sql').read_text(encoding='utf-8'))
             cur.execute(resource_path('sql/002_edge.sql').read_text(encoding='utf-8'))
+            cur.execute(resource_path('sql/003_zones.sql').read_text(encoding='utf-8'))
+            self.seed_zone_permissions(cur)
             for code, description in PERMISSIONS.items():
                 cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)', code, code, description)
             builtin = {'Administrator': list(PERMISSIONS), 'Reception': ['users.view','history.view'],
@@ -152,12 +154,47 @@ class Database:
             JOIN dbo.role_permissions rp ON rp.role_id=o.role_id JOIN dbo.permissions p ON p.id=rp.permission_id
             WHERE o.id=? AND o.is_active=1''', operator)}
 
+    @staticmethod
+    def seed_zone_permissions(cur):
+        for code in ('users.zones','controllers.zones'):
+            cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)',code,code,PERMISSIONS[code])
+            cur.execute("INSERT dbo.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM dbo.roles r CROSS JOIN dbo.permissions p WHERE r.is_builtin=1 AND r.name='Administrator' AND p.code=? AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions rp WHERE rp.role_id=r.id AND rp.permission_id=p.id)",code)
+
+    def controllers(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'controllers.zones')
+            return rows(cur.execute('SELECT c.controller_id,c.name,COALESCE(z.zone_id,1) AS zone_id FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id ORDER BY c.name'))
+
+    def save_controller_zone(self, operator, controller_id, zone_id):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'controllers.zones')
+            self.lock(cur,'FaceAccessControl.Credentials')
+            if zone_id not in (1,2,3) or not cur.execute('SELECT 1 FROM dbo.controller_heartbeats WHERE controller_id=?',controller_id).fetchone():
+                raise ValueError('Wybierz zarejestrowany manipulator i strefę.')
+            cur.execute('UPDATE dbo.controller_zones SET zone_id=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_zones VALUES (?,?)',zone_id,controller_id,controller_id,zone_id)
+            self.event(cur,'controller_zone_changed',{'controller_id':str(controller_id),'zone_id':zone_id},operator)
+
+    def save_user_zones(self, operator, user, zones):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'users.zones')
+            self.lock(cur,'FaceAccessControl.Credentials')
+            if not cur.execute("SELECT 1 FROM dbo.users WHERE id=? AND status<>'deleted'",user).fetchone():
+                raise ValueError('Person no longer exists.')
+            self.write_user_zones(cur,operator,user,zones)
+
+    def write_user_zones(self,cur,operator,user,zones):
+        zones=sorted(set(zones))
+        if any(z not in (1,2,3) for z in zones):raise ValueError('Nieprawidłowa strefa.')
+        cur.execute('DELETE dbo.user_zones WHERE user_id=?',user)
+        for z in zones:cur.execute('INSERT dbo.user_zones VALUES (?,?)',user,z)
+        self.event(cur,'user_zones_changed',{'zone_ids':zones},operator,user)
+
     def people(self, operator):
         with self.transaction() as cur:
             self.authorize(cur, operator, 'users.view')
-            return rows(cur.execute("SELECT id,first_name,last_name,status FROM dbo.users WHERE status<>'deleted' ORDER BY id"))
+            return rows(cur.execute("SELECT id,first_name,last_name,status,(SELECT STRING_AGG(CONVERT(varchar(10),zone_id),',') FROM dbo.user_zones WHERE user_id=dbo.users.id) AS zone_ids FROM dbo.users WHERE status<>'deleted' ORDER BY id"))
 
-    def save_person(self, operator, first, last, status='active', user=None, pin=None, model=None, embedding=None):
+    def save_person(self, operator, first, last, status='active', user=None, pin=None, model=None, embedding=None, zones=None):
         if not first.strip() or not last.strip() or status not in ('active','blocked'):
             raise ValueError('Provide first name, last name and a valid status.')
         editing = user is not None
@@ -176,6 +213,16 @@ class Database:
                     raise ValueError('Person no longer exists.')
             else:
                 user = cur.execute('INSERT dbo.users(first_name,last_name,status) OUTPUT INSERTED.id VALUES (?,?,?)', first.strip(), last.strip(), status).fetchval()
+            if zones is not None:
+                self.authorize(cur,operator,'users.zones')
+                self.write_user_zones(cur,operator,user,zones)
+            elif not editing:
+                try:
+                    self.authorize(cur,operator,'users.zones')
+                    initial_zones=[1]
+                except PermissionError:
+                    initial_zones=[]
+                self.write_user_zones(cur,operator,user,initial_zones)
             if pin is not None:
                 if editing:
                     self.authorize(cur, operator, 'pins.change')
@@ -256,6 +303,8 @@ class Database:
     def save_role(self, operator, name, codes, role=None):
         if not name.strip() or not set(codes)<=set(PERMISSIONS):
             raise ValueError('Invalid role name or permissions.')
+        if 'users.zones' in codes and 'users.view' not in codes:
+            raise ValueError('Przypisywanie stref wymaga też uprawnienia Podgląd osób.')
         with self.transaction() as cur:
             self.authorize(cur,operator,'roles.manage')
             self.lock(cur,'FaceAccessControl.Roles')
@@ -475,6 +524,8 @@ class Database:
         with self.transaction() as cur:
             self.lock(cur,'FaceAccessControl.Schema')
             cur.execute(resource_path('sql/002_edge.sql').read_text(encoding='utf-8'))
+            cur.execute(resource_path('sql/003_zones.sql').read_text(encoding='utf-8'))
+            self.seed_zone_permissions(cur)
 
     def offline_snapshot(self):
         with self.transaction() as cur:
@@ -488,6 +539,8 @@ class Database:
             current_settings={**DEFAULT_SETTINGS,**json.loads(settings[1])}
             return dict(revision=settings[0],settings=current_settings,
                 users=rows(cur.execute("SELECT u.id,u.first_name,u.last_name,u.status,c.pin_verifier FROM dbo.users u LEFT JOIN dbo.user_credentials c ON c.user_id=u.id WHERE u.status<>'deleted'")),
+                user_zones=rows(cur.execute('SELECT user_id,zone_id FROM dbo.user_zones')),
+                controller_zones=rows(cur.execute('SELECT CONVERT(varchar(36),controller_id) AS controller_id,zone_id FROM dbo.controller_zones')),
                 templates=templates,
                 operators=rows(cur.execute('SELECT o.id,o.login,o.display_name,o.role_id,r.name AS role_name FROM dbo.operators o JOIN dbo.roles r ON r.id=o.role_id WHERE o.is_active=1')),
                 permissions=rows(cur.execute('SELECT o.id AS operator_id,p.code FROM dbo.operators o JOIN dbo.role_permissions rp ON rp.role_id=o.role_id JOIN dbo.permissions p ON p.id=rp.permission_id WHERE o.is_active=1')),
@@ -523,6 +576,12 @@ class Database:
                     encoded=cur.execute('SELECT pin_verifier FROM dbo.user_credentials WHERE user_id=?',uid).fetchval()
                     if not encoded or not verify_pin(encoded,pin):
                         outcome,reason='denied','invalid_pin'
+            zone_rejected=False
+            if validate_current and uid is not None and outcome in ('granted','pending'):
+                zone=cur.execute('SELECT zone_id FROM dbo.controller_zones WHERE controller_id=?',record.get('controller_id')).fetchval() or 1
+                if not cur.execute('SELECT 1 FROM dbo.user_zones WHERE user_id=? AND zone_id=?',uid,zone).fetchone():
+                    outcome,reason='denied','zone_denied'
+                    zone_rejected=True
             if outcome!='pending' and not record.get('finished_at'):
                 record=dict(record,finished_at=datetime.utcnow().isoformat())
             if prior:
@@ -535,6 +594,8 @@ class Database:
                     stamp(record['started_at']),stamp(record.get('finished_at')),uid,record['method'],outcome,reason,record['revision']).fetchval()
                 cur.execute('INSERT dbo.edge_records VALUES (?,?,?,?,?,?)',record['id'],'attempt',version,aid,outcome,reason)
             previous=prior[0] if prior else -1
+            if zone_rejected and record['method'] in ('face','face_pin'):
+                self.event(cur,'zone_access_alert',{'controller_id':record.get('controller_id'),'zone_id':zone,'user_id':uid},user=uid,attempt=aid,severity='warning',recipients=('security',))
             for event in record.get('events',[]):
                 if event['version']<=previous:
                     continue

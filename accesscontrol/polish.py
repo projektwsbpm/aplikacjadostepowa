@@ -2,7 +2,6 @@
 import json
 
 SETTING_LABELS = {
-    'info':'Informacja','warning':'Ostrzeżenie',
     'antispoof_threshold':'Próg antyspoofingu (wynik modelu 0,50–0,99)',
     'face_grant_threshold':'Próg zatwierdzenia twarzy',
     'face_pin_threshold':'Próg żądania PIN-u',
@@ -16,6 +15,7 @@ SETTING_LABELS = {
     'access_history_retention_years':'Okres przechowywania historii (lata)',
 }
 PERMISSION_LABELS = {
+    'users.zones':'Przypisywanie użytkowników do stref','controllers.zones':'Zmiana strefy manipulatora',
     'users.view':'Podgląd osób','users.create':'Dodawanie osób',
     'users.edit':'Edycja osób i rejestracja twarzy','users.delete':'Usuwanie osób',
     'pins.change':'Zmiana PIN-u','pins.test':'Sprawdzanie PIN-u',
@@ -24,6 +24,10 @@ PERMISSION_LABELS = {
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
 LABELS = {
+    'zone_access_alert':'Rozpoznany użytkownik bez dostępu do strefy — alert do ochrony',
+    'user_id':'Użytkownik',
+    'zone_ids':'Strefy','zone_id':'Strefa','zone_denied':'Brak dostępu do strefy manipulatora','user_zones_changed':'Zmieniono strefy użytkownika','controller_zone_changed':'Zmieniono strefę manipulatora',
+    'info':'Informacja','warning':'Ostrzeżenie',
     'database_offline':'Baza SQL offline — powiadomiono klienta i serwis (symulacja)',
     'database_offline_restored':'Przywrócono połączenie z SQL — powiadomiono klienta i serwis (symulacja)',
     'sd_unavailable':'Karta SD niedostępna — powiadomiono klienta i serwis (symulacja)',

@@ -185,7 +185,8 @@ class ResilientDatabase:
 
     def people(self, operator):
         self._authorize(operator,'users.view')
-        return [{k:u[k] for k in ('id','first_name','last_name','status')} for u in self._snapshot()['users']]
+        data=self._snapshot()
+        return [dict({k:u[k] for k in ('id','first_name','last_name','status')},zone_ids=','.join(str(z['zone_id']) for z in data.get('user_zones',[]) if z['user_id']==u['id'])) for u in data['users']]
 
     def history(self, operator):
         self._authorize(operator,'history.view')
@@ -248,19 +249,30 @@ class ResilientDatabase:
                 person=next((u for u in self.cache['users'] if u['id']==record['user_id']),None)
                 if not person or person['status']!='active':
                     record.update(decision='denied',reason='person_no_longer_active')
+            if record.get('user_id') is not None and record['decision'] in ('pending','granted'):
+                zone=next((z['zone_id'] for z in self.cache.get('controller_zones',[]) if str(z['controller_id'])==str(self.config['controller_id'])),1)
+                if not any(z['user_id']==record['user_id'] and z['zone_id']==zone for z in self.cache.get('user_zones',[])):
+                    record.update(decision='denied',reason='zone_denied',finished_at=utcnow())
+                    if record['method'] in ('face','face_pin'):
+                        self._add_event(record,'zone_access_alert',{'controller_id':self.config['controller_id'],'zone_id':zone,'user_id':record['user_id']},('security',),'warning')
+                    for event in record.get('events',[]):
+                        if event['version']==record['version'] and event['kind'].startswith('access_'):
+                            event.update(kind='access_denied',details={'reason':'zone_denied'},recipients=[])
             try:
                 self.card.write_record(record)
             except OSError:
                 self._state('sd_write_failed',True)
                 raise EntryStorageUnavailable('Brak SQL i możliwości zapisu na SD — dostęp zablokowany.')
             self._state('sd_write_failed',False)
+            if record.get('reason')=='zone_denied' and record['method'] in ('face','face_pin'):
+                self.notify(f"Użytkownik {record['user_id']} bez dostępu: manipulator {self.config.get('controller_name',self.config['controller_id'])}, strefa {zone} — powiadomiono ochronę (symulacja).",'error')
             self.maintenance(sync=False)
             return record['decision'],record.get('reason')
 
     def start_attempt(self, method, revision):
         with self.lock:
             self.refresh_source(force=True)
-            record=dict(id=str(uuid.uuid4()),type='attempt',version=0,method=method,revision=revision,
+            record=dict(id=str(uuid.uuid4()),type='attempt',version=0,method=method,revision=revision,controller_id=self.config['controller_id'],
                 started_at=utcnow(),finished_at=None,decision='pending',reason=None,user_id=None,observations=[])
             self._add_event(record,'access_started',{'method':method})
             self._persist_attempt(record)

@@ -19,6 +19,7 @@ DEFAULT_SETTINGS = {
     "access_history_retention_years": 5,
 }
 PERMISSIONS = {
+    "users.zones": "Assign user zones", "controllers.zones": "Assign controller zones",
     "users.view": "View people", "users.create": "Add people",
     "users.edit": "Edit people and enroll faces", "users.delete": "Delete people",
     "pins.change": "Change PIN", "pins.test": "Test PIN",

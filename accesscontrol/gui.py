@@ -21,6 +21,7 @@ from .power import PowerMonitor, read_ac_power
 from datetime import datetime, timezone
 from .controller_widgets import StatusRing, CameraSymbols
 from .event_history import EventHistoryDialog
+from .zones import ZONES, zone_title
 from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
 
 
@@ -369,7 +370,7 @@ class MainWindow(W.QMainWindow):
         bar=W.QHBoxLayout()
         for title,permission,callback in [('Dodaj osobę','users.create',self.add_person),('Edytuj','users.edit',self.edit_person),
                 ('Usuń','users.delete',self.delete_person),('Zarejestruj twarz','users.edit',self.enroll),
-                ('Zmień PIN','pins.change',self.change_pin),('Sprawdź PIN','pins.test',self.test_pin)]:
+                ('Strefy użytkownika','users.zones',self.edit_user_zones),('Zmień PIN','pins.change',self.change_pin),('Sprawdź PIN','pins.test',self.test_pin)]:
             control=button(title,callback)
             bar.addWidget(control)
             self.actions[control]=permission
@@ -402,6 +403,13 @@ class MainWindow(W.QMainWindow):
             page_layout.addWidget(table)
             self.identity_tabs.addTab(page,title)
         layout.addWidget(self.identity_group,2)
+        self.controller_zone_group=W.QGroupBox('Przypisanie manipulatora do strefy')
+        zone_layout=W.QHBoxLayout(self.controller_zone_group)
+        zone_layout.addWidget(W.QLabel('Manipulator obsługuje jedną strefę; użytkownik może mieć dostęp do kilku.'))
+        zone_button=button('Wybierz manipulator i strefę',self.assign_controller_zone)
+        self.actions[zone_button]='controllers.zones'
+        zone_layout.addWidget(zone_button)
+        layout.addWidget(self.controller_zone_group)
         self.tabs.addTab(self.management,'2 · Zarządzanie')
 
     def build_diagnostics(self):
@@ -568,6 +576,7 @@ class MainWindow(W.QMainWindow):
             self.tabs.setCurrentIndex(0)
         for control,permission in self.actions.items():
             control.setEnabled(permission in self.permissions and not self.busy)
+        self.controller_zone_group.setVisible('controllers.zones' in self.permissions)
         self.identity_group.setVisible(bool(self.permissions & {'roles.manage','operators.manage'}))
         self.people_table.setVisible('users.view' in self.permissions)
         self.history_table.setVisible('history.view' in self.permissions)
@@ -720,7 +729,8 @@ class MainWindow(W.QMainWindow):
             db,op=self.db,self.operator
             if person is None:
                 first,last,pin=dialog.first.text().strip(),dialog.last.text().strip(),dialog.pin.text()
-                self.run(lambda:db.save_person(op,first,last,pin=pin,model=model,embedding=embedding),
+                zones=[z for z,f in dialog.zone_fields.items() if f.isChecked()] if 'users.zones' in self.permissions else None
+                self.run(lambda:db.save_person(op,first,last,pin=pin,model=model,embedding=embedding,zones=zones),
                          lambda _:self.mutated('Zapisano osobę, PIN i twarz.'))
             else:
                 self.run(lambda:db.enroll(op,person['id'],model,embedding),lambda _:self.mutated('Zarejestrowano twarz.'))
@@ -730,6 +740,36 @@ class MainWindow(W.QMainWindow):
             self.run(service.load_models,show_dialog)
         else:
             show_dialog()
+
+    def edit_user_zones(self):
+        person=self.selected_person()
+        if not person:return
+        selected={int(z) for z in (person.get('zone_ids') or '').split(',') if z}
+        fields=[]
+        for z in ZONES:
+            field=W.QCheckBox(zone_title(z));field.setChecked(z in selected)
+            fields.append((str(z),'Dostęp do strefy',field))
+        values=form_dialog(self,'Strefy użytkownika — '+person['first_name']+' '+person['last_name'],fields)
+        if values is not None:
+            db,op=self.db,self.operator;zones=[int(z) for z,checked in values.items() if checked]
+            self.run(lambda:db.save_user_zones(op,person['id'],zones),lambda _:self.mutated('Zapisano strefy użytkownika.'))
+
+    def assign_controller_zone(self):
+        db,op=self.db,self.operator
+        def show(records):
+            if not records:
+                self.log('Brak zarejestrowanych manipulatorów. Połącz manipulator z SQL.','info');return
+            controller=choices([(r['name']+' · '+str(r['controller_id'])[:8],str(r['controller_id'])) for r in records],self.config['controller_id'])
+            if controller.currentIndex()<0:controller.setCurrentIndex(0)
+            zone=choices([(zone_title(z),z) for z in ZONES])
+            def selected(_=None):
+                current=next(r for r in records if str(r['controller_id'])==controller.currentData())
+                zone.setCurrentIndex(zone.findData(current['zone_id']))
+            controller.currentIndexChanged.connect(selected);selected()
+            values=form_dialog(self,'Strefa manipulatora',[('controller','Manipulator',controller),('zone','Strefa',zone)])
+            if values:
+                self.run(lambda:db.save_controller_zone(op,values['controller'],values['zone']),lambda _:self.mutated('Zapisano strefę manipulatora.'))
+        self.run(lambda:db.controllers(op),show)
 
     def edit_person(self):
         person=self.selected_person()
@@ -796,6 +836,8 @@ class MainWindow(W.QMainWindow):
             checkbox=W.QCheckBox(PERMISSION_LABELS[code])
             checkbox.setChecked(code in codes)
             fields.append((code,'',checkbox))
+        checks={key:field for key,_,field in fields if key!='name'}
+        checks['users.zones'].toggled.connect(lambda checked:checks['users.view'].setChecked(True) if checked else None)
         values=form_dialog(self,'Rola niestandardowa',fields)
         if values:
             db,op=self.db,self.operator

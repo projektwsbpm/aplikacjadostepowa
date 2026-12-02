@@ -1,3 +1,8 @@
+## 1.0.12
+- Monitor Windows AC power once per second: laptop battery operation simulates emergency power, with client and service notifications in diagnostics.
+- Log restored primary power on reconnect. Notify once per transition; startup on battery also produces an event. Unknown readings do not fabricate outages.
+- Queue power events while disconnected from SQL and retry failed writes after 30 seconds; controller messages remain unchanged.
+
 ## 1.0.11
 
 - Count combined controller button/Space start requests, including during an active scan or pending PIN. Five requests within ten seconds record one diagnostic incident and one simulated security notification.

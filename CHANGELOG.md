@@ -1,3 +1,12 @@
+## 1.4.4
+
+- Block duplicate accounts when both name fields and the face template match, including on rename or face replacement.
+
+## 1.4.3
+
+- Check enrollment and replacement templates against other accounts and require explicit confirmation for matches at the configured grant threshold.
+- Resolve ambiguous face matches by PIN within the matched accounts. Log candidate IDs and the outcome in the attempt history.
+
 ## 1.4.2
 
 - Match controller UUIDs consistently when enforcing offline zones. Restore the assignment from the encrypted SD snapshot after restart; deny access when the local assignment is missing or invalid instead of falling back to zone 1.

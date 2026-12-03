@@ -6,6 +6,7 @@ from datetime import datetime
 from logging import getLogger, INFO, Formatter
 from logging.handlers import RotatingFileHandler
 from PySide6 import QtCore as C, QtWidgets as W
+from accesscontrol.checkbox_style import apply_checkbox_style
 from accesscontrol import __version__
 from accesscontrol.config import APP_DIR, load_config, load_password, store_password
 from accesscontrol.database import Database
@@ -98,6 +99,7 @@ class MonitorWindow(W.QWidget):
 
 def main():
     app=W.QApplication(sys.argv)
+    apply_checkbox_style(app)
     window=MonitorWindow();window.show()
     if '--smoke-test' in sys.argv: C.QTimer.singleShot(750,app.quit)
     return app.exec()

@@ -9,9 +9,9 @@ import uuid
 import socket
 from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from .checkbox_style import apply_checkbox_style
 from . import __version__
 from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
-from .face_conflicts import FaceConflict
 from .database import Database
 from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
@@ -752,55 +752,11 @@ class MainWindow(W.QMainWindow):
         service=self.service
         def show_dialog(_=None):
             from .enrollment import EnrollmentDialog
-            dialog=EnrollmentDialog(self,service,creating=person is None)
-            if dialog.exec()!=W.QDialog.Accepted:
-                self.log('Anulowano formularz rejestracji; nie zapisano nowej osoby ani twarzy.','info')
-                dialog.deleteLater()
-                return
-            model,embedding=dialog.captured
-            db,op=self.db,self.operator
-            if person is None:
-                first,last,pin=dialog.first.text().strip(),dialog.last.text().strip(),dialog.pin.text()
-                zones=[z for z,f in dialog.zone_fields.items() if f.isChecked()] if 'users.zones' in self.permissions else None
-                def save(approved):
-                    return db.save_person(op,first,last,pin=pin,model=model,embedding=embedding,zones=zones,approved=approved)
-                message='Zapisano osobę, PIN i twarz.'
+            dialog=EnrollmentDialog(self,service,person=person)
+            if dialog.exec()==W.QDialog.Accepted:
+                self.mutated('Zapisano osobę, PIN i twarz.' if person is None else 'Zarejestrowano twarz.')
             else:
-                def save(approved):
-                    return db.enroll(op,person['id'],model,embedding,approved=approved)
-                message='Zarejestrowano twarz.'
-
-            def attempt(approved=()):
-                def work():
-                    try:
-                        save(approved)
-                    except FaceConflict as conflict:
-                        return conflict
-                self.run(work,finished)
-
-            def finished(conflict):
-                if conflict is None:
-                    self.mutated(message)
-                    return
-                prompt=W.QMessageBox(self)
-                prompt.setWindowTitle('Podobna twarz w bazie')
-                prompt.setTextFormat(C.Qt.PlainText)
-                prompt.setText('Twarz pasuje do zapisanych osób:')
-                prompt.setInformativeText('\n'.join(
-                    f'{name} (ID {uid}) — wynik {score:.1f}/100'
-                    for uid,name,score,_ in conflict.matches))
-                consent=W.QCheckBox('Akceptuję podobieństwo i chcę zapisać ten wzorzec.')
-                prompt.setCheckBox(consent)
-                confirm=prompt.addButton('Zapisz mimo podobieństwa',W.QMessageBox.AcceptRole)
-                cancel=prompt.addButton('Anuluj',W.QMessageBox.RejectRole)
-                prompt.setDefaultButton(cancel)
-                confirm.setEnabled(False)
-                consent.toggled.connect(confirm.setEnabled)
-                prompt.exec()
-                if prompt.clickedButton() is confirm and consent.isChecked():
-                    attempt(conflict.approval)
-            attempt()
-            dialog.pin.clear()
+                self.log('Anulowano formularz rejestracji.','info')
             dialog.deleteLater()
         if service.engine is None:
             self.run(service.load_models,show_dialog)
@@ -1271,6 +1227,7 @@ def main():
     app=W.QApplication(sys.argv)
     app.setApplicationName('Face Access Control')
     app.setStyle('Fusion')
+    apply_checkbox_style(app)
     translator=C.QTranslator(app)
     translator.load('qtbase_pl',C.QLibraryInfo.path(C.QLibraryInfo.TranslationsPath))
     app.installTranslator(translator)

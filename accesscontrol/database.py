@@ -266,11 +266,20 @@ class Database:
         return user
 
     @staticmethod
-    def set_pin_in_transaction(cur, user, pin):
+    def require_available_pin(cur, user, pin):
         validate_pin(pin)
         for row in cur.execute('SELECT user_id,pin_verifier FROM dbo.user_credentials').fetchall():
             if row[0] != user and verify_pin(row[1], pin):
                 raise ValueError('This PIN is already assigned. Choose another code.')
+
+    def check_registration_pin(self, operator, pin):
+        with self.transaction() as cur:
+            self.authorize(cur, operator, 'users.create')
+            self.require_available_pin(cur, None, pin)
+
+    @staticmethod
+    def set_pin_in_transaction(cur, user, pin):
+        Database.require_available_pin(cur, user, pin)
         encoded = HASHER.hash(pin)
         cur.execute('''UPDATE dbo.user_credentials SET pin_verifier=?,changed_at=SYSUTCDATETIME() WHERE user_id=?;
             IF @@ROWCOUNT=0 INSERT dbo.user_credentials(user_id,pin_verifier) VALUES (?,?)''', encoded,user,user,encoded)

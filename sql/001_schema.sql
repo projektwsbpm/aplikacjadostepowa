@@ -9,10 +9,6 @@ IF OBJECT_ID('dbo.permissions','U') IS NULL CREATE TABLE dbo.permissions (
 IF OBJECT_ID('dbo.role_permissions','U') IS NULL CREATE TABLE dbo.role_permissions (
  role_id bigint NOT NULL REFERENCES dbo.roles(id), permission_id int NOT NULL REFERENCES dbo.permissions(id),
  PRIMARY KEY(role_id,permission_id));
-IF OBJECT_ID('dbo.permission_conflicts','U') IS NULL CREATE TABLE dbo.permission_conflicts (
- permission_id int NOT NULL REFERENCES dbo.permissions(id), conflicting_permission_id int NOT NULL REFERENCES dbo.permissions(id),
- reason nvarchar(500) NOT NULL, PRIMARY KEY(permission_id,conflicting_permission_id),
- CHECK(permission_id < conflicting_permission_id));
 IF OBJECT_ID('dbo.operators','U') IS NULL CREATE TABLE dbo.operators (
  id bigint IDENTITY PRIMARY KEY, login nvarchar(100) NOT NULL UNIQUE, display_name nvarchar(200) NOT NULL,
  role_id bigint NOT NULL REFERENCES dbo.roles(id), is_active bit NOT NULL DEFAULT 1,

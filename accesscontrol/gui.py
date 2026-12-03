@@ -405,7 +405,7 @@ class MainWindow(W.QMainWindow):
         identity_layout.addWidget(self.identity_tabs)
         for title,table_name,actions in [
             ('Operatorzy','operators_table',[('Dodaj operatora','operators.manage',self.add_operator),('Edytuj zaznaczonego operatora','operators.manage',self.edit_operator)]),
-            ('Role i uprawnienia','roles_table',[('Dodaj rolę','roles.manage',self.add_role),('Edytuj zaznaczoną rolę','roles.manage',self.edit_role),('Usuń zaznaczoną rolę','roles.manage',self.delete_role),('Konflikty uprawnień (zaawansowane)','roles.manage',self.edit_conflicts)])]:
+            ('Role i uprawnienia','roles_table',[('Dodaj rolę','roles.manage',self.add_role),('Edytuj zaznaczoną rolę','roles.manage',self.edit_role),('Usuń zaznaczoną rolę','roles.manage',self.delete_role)])]:
             page=W.QWidget()
             page_layout=W.QVBoxLayout(page)
             bar=W.QHBoxLayout()
@@ -893,15 +893,6 @@ class MainWindow(W.QMainWindow):
             db,op=self.db,self.operator
             selected=[code for code in PERMISSIONS if values[code]]
             self.run(lambda:db.save_role(op,values['name'],selected,role['id'] if role else None),lambda _:self.mutated('Rola zapisana; można przypisać ją operatorowi.'))
-
-    def edit_conflicts(self):
-        items=[(PERMISSION_LABELS[code],code) for code in PERMISSIONS]
-        values=form_dialog(self,'Konflikty uprawnień (role niestandardowe)',[
-            ('left','Uprawnienie A',choices(items)),('right','Uprawnienie B',choices(items)),
-            ('remove','Usuń ten konflikt',W.QCheckBox())])
-        if values:
-            db,op=self.db,self.operator
-            self.run(lambda:db.save_conflict(op,**values),lambda _:self.mutated('Zaktualizowano konflikt uprawnień.'))
 
     def add_operator(self):
         self.operator_dialog()

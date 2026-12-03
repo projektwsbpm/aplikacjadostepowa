@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 import pyodbc
 from .config import APP_DIR
+from .polish import label
 from .sd_card import VirtualSD, CardError, CardFull
 from .rules import verify_pin
 
@@ -19,6 +20,21 @@ def utcnow():
 
 class EntryStorageUnavailable(CardError):
     """Neither SQL nor the local card can safely support this entry."""
+
+
+def synchronized_record_line(record):
+    if record['type']=='attempt':
+        stamp=record['finished_at'] or record['started_at']
+        fields=['Próba wejścia',label(record['decision']),label(record['method'])]
+        if record.get('reason'):
+            fields.append(f"Powód: {label(record['reason'])}")
+        if record.get('user_id') is not None:
+            fields.append(f"Osoba: {record['user_id']}")
+    else:
+        stamp=record['created_at']
+        fields=[label(record['kind'])]
+    original_time=datetime.fromisoformat(stamp).astimezone().strftime('%Y-%m-%d %H:%M:%S')
+    return ' · '.join([original_time,*fields])
 
 
 class ResilientDatabase:
@@ -170,6 +186,11 @@ class ResilientDatabase:
                     if self._connection_error(exc): self._down()
                     elif isinstance(exc,OSError): self._state('sd_unavailable',True)
                     else: raise
+                if copied:
+                    lines=['###################### Lista zsynchronizowanych zdarzeń ######################']
+                    lines.extend(synchronized_record_line(record) for record in pending[:copied])
+                    lines.append('################################################')
+                    self.notify('\n'.join(lines),'info')
             try:
                 cleaned=self.card.cleanup()
                 status=self.card.status()

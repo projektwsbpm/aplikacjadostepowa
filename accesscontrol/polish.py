@@ -20,7 +20,7 @@ PERMISSION_LABELS = {
     'users.edit':'Edycja osób i rejestracja twarzy','users.delete':'Usuwanie osób',
     'pins.change':'Zmiana PIN-u','pins.test':'Sprawdzanie PIN-u',
     'history.view':'Podgląd historii wejść','diagnostics.view':'Podgląd diagnostyki',
-    'roles.manage':'Zarządzanie rolami i konfliktami uprawnień',
+    'roles.manage':'Zarządzanie rolami',
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
 LABELS = {
@@ -119,12 +119,9 @@ ERRORS = {
     'Person no longer exists.':'Ta osoba już nie istnieje.',
     'This PIN is already assigned. Choose another code.':'Ten PIN jest już przypisany. Wybierz inny kod.',
     'Invalid role name or permissions.':'Niepoprawna nazwa roli lub uprawnienia.',
-    'Selected permissions conflict.':'Wybrane uprawnienia są sprzeczne.',
     'Built-in roles are read-only. Create a custom role.':'Role wbudowane są tylko do odczytu. Utwórz rolę niestandardową.',
     'Provide login and display name.':'Podaj login i nazwę wyświetlaną.',
     'Keep at least one built-in Administrator operator.':'Musi pozostać co najmniej jeden operator z wbudowaną rolą Administrator.',
-    'Choose two different permissions.':'Wybierz dwa różne uprawnienia.',
-    'An existing role contains both permissions. Adjust that role first.':'Istniejąca rola zawiera oba uprawnienia. Najpierw popraw tę rolę.',
     'Attempt is no longer pending.':'Ta próba już nie oczekuje na zakończenie.',
     'Start a new entry attempt.':'Rozpocznij nową próbę wejścia.',
     'PIN is not enabled for this attempt.':'PIN nie jest dostępny dla tej próby.',

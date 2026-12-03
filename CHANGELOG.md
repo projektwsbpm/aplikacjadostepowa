@@ -1,3 +1,15 @@
+## 1.4.9
+
+- Keep the event history filter open while selecting multiple types and cap its size with a scrollable list.
+
+## 1.4.8
+
+- Remove manually configured permission conflicts. Each operator has one role and role permission prerequisites still apply.
+
+## 1.4.7
+
+- List confirmed SD-to-SQL records in a delimited block after the synchronization summary.
+
 ## 1.4.6
 
 - Report SD-to-SQL synchronization after a simulated SQL outage, including an empty queue.

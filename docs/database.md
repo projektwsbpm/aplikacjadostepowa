@@ -11,7 +11,6 @@ All tables are in `dbo`. Identity keys are `bigint` unless stated otherwise. Dat
 | roles | id | name (unique), description, is_builtin, created_at |
 | permissions | id (int) | code (unique), description |
 | role_permissions | role_id + permission_id | many-to-many roles ↔ permissions |
-| permission_conflicts | permission_id + conflicting_permission_id | two ordered FKs → permissions; reason; checked when saving custom roles |
 | cameras | id | name, device_identifier (unique), capture_backend, is_enabled |
 | access_attempts | id | started_at, finished_at, nullable user_id → users, method, decision, reason_code, settings_revision_id → settings_revisions |
 | camera_observations | id | access_attempt_id → access_attempts, camera_id → cameras, candidate_user_id → users, observed_at, raw cosine match_score, face_count, result_code |

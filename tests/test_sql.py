@@ -158,9 +158,11 @@ def test_sql_end_to_end(tmp_path):
             db.save_user_zones(viewer,person,[2])
         with pytest.raises(PermissionError):
             db.save_controller_zone(viewer,controller_id,3)
-        db.save_conflict(admin,'users.edit','users.delete')
-        with pytest.raises(ValueError):
-            db.save_role(admin,'Invalid role',['users.edit','users.delete'])
+        test_role=db.read("SELECT id FROM dbo.roles WHERE name='Custom viewer'")[0]['id']
+        with pytest.raises(ValueError,match='wymaga'):
+            db.save_role(admin,'Invalid role',['users.zones'])
+        db.save_role(admin,'Custom viewer',['users.edit','users.delete'],role=test_role)
+        assert db.role_codes(test_role)=={'users.edit','users.delete'}
         db.save_person(admin,'Test','Person','blocked',person)
         aid=db.start_attempt('face',revision)
         assert db.finish_attempt(aid,Decision('granted','face_match',person))[0]=='denied'

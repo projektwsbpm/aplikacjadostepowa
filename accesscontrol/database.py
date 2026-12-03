@@ -353,9 +353,6 @@ class Database:
             self.lock(cur,'FaceAccessControl.Roles')
             ids={r['code']:r['id'] for r in rows(cur.execute('SELECT id,code FROM dbo.permissions'))}
             chosen={ids[x] for x in codes}
-            for left,right in cur.execute('SELECT permission_id,conflicting_permission_id FROM dbo.permission_conflicts').fetchall():
-                if left in chosen and right in chosen:
-                    raise ValueError('Selected permissions conflict.')
             if role:
                 if cur.execute('SELECT is_builtin FROM dbo.roles WHERE id=?',role).fetchval():
                     raise ValueError('Built-in roles are read-only. Create a custom role.')
@@ -399,22 +396,6 @@ class Database:
             else:
                 target=cur.execute('INSERT dbo.operators(login,display_name,role_id) OUTPUT INSERTED.id VALUES (?,?,?)',login,display,role).fetchval()
             self.event(cur,'operator_saved',{'target_id':target,'role_id':role},operator)
-
-    def save_conflict(self, operator, left, right, remove=False):
-        with self.transaction() as cur:
-            self.authorize(cur,operator,'roles.manage')
-            self.lock(cur,'FaceAccessControl.Roles')
-            ids=sorted(cur.execute('SELECT id FROM dbo.permissions WHERE code IN (?,?)',left,right).fetchall())
-            if len(ids)!=2:
-                raise ValueError('Choose two different permissions.')
-            l,r=ids[0][0],ids[1][0]
-            if remove:
-                cur.execute('DELETE dbo.permission_conflicts WHERE permission_id=? AND conflicting_permission_id=?',l,r)
-            else:
-                if cur.execute('SELECT rp.role_id FROM dbo.role_permissions rp JOIN dbo.roles r ON r.id=rp.role_id WHERE r.is_builtin=0 AND permission_id IN (?,?) GROUP BY rp.role_id HAVING COUNT(*)=2',l,r).fetchone():
-                    raise ValueError('An existing role contains both permissions. Adjust that role first.')
-                cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permission_conflicts WHERE permission_id=? AND conflicting_permission_id=?) INSERT dbo.permission_conflicts VALUES (?,?,?)',l,r,l,r,'Configured by operator')
-            self.event(cur,'permission_conflict_changed',{'left':left,'right':right,'removed':remove},operator)
 
     def register_cameras(self, operator, devices):
         with self.transaction() as cur:

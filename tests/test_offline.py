@@ -175,10 +175,19 @@ def test_sync_progress_failure_and_retry_keep_unsent_entries(tmp_path):
     assert any('1/3' in m[0] for m in sync)
     assert any('przerwana' in m[0] and m[1]=='error' for m in sync)
     assert not any('zakończona' in m[0] for m in sync)
-    assert len([r for r in card.records(True) if r['type']=='attempt'])==2
+    partial=next(message for message,_ in messages if 'Lista zsynchronizowanych zdarzeń' in message)
+    assert partial.count('Próba wejścia · Zatwierdzono · Twarz')==1
+    pending=card.records(True)
+    assert sum(r['type']=='attempt' for r in pending)==2
     sql.import_edge_record=original
     messages.clear();db.health()
-    assert any('zakończona: 2' in m[0] and m[1]=='success' for m in messages)
+    summary=next(i for i,(message,kind) in enumerate(messages) if 'zakończona: 2' in message and kind=='success')
+    block=messages[summary+1][0].splitlines()
+    assert block[0]=='###################### Lista zsynchronizowanych zdarzeń ######################'
+    assert len(block)==len(pending)+2
+    assert sum('Próba wejścia · Zatwierdzono · Twarz' in line for line in block)==2
+    assert any('Baza SQL offline' in line for line in block)
+    assert block[-1]=='################################################'
     messages.clear();db.health()
     assert not any(m[0].startswith('Synchronizacja') for m in messages)
     assert len([r for r in sql.records.values() if r['type']=='attempt'])==3

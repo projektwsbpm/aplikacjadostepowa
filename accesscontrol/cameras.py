@@ -131,7 +131,8 @@ class Camera:
                     cap.release()
             self._stop.wait(1.0)
 
-    def snapshot(self, timeout=3):
+    def snapshot(self, timeout=3, *, copy_frame=True):
+        """Return the latest published frame. A borrowed frame must be treated as read-only."""
         with self._lock:
             age=time.monotonic()-self.last_frame
             state='online' if age<timeout else ('unavailable' if self.ever_online else 'unverified')
@@ -139,16 +140,23 @@ class Camera:
             issue=self.image_issue if age<0.75 else None
             if issue:
                 state='obscured' if issue=='dark' else 'checking_image'
-            frame=self.frame.copy() if self.frame is not None and age<0.75 and not issue else None
+            frame=self.frame if age<0.75 and not issue else None
             if self.configuring:
                 state='unverified'
                 frame=None
-            return dict(state=state,frame=frame,timestamp=self.last_frame,error=self.error,device=self.device,image_issue=issue,
+            result=dict(state=state,frame=frame,timestamp=self.last_frame,error=self.error,device=self.device,image_issue=issue,
                         actual_mode=self.actual_mode,actual_autofocus=self.actual_autofocus,
                         measured_fps=self.measured_fps if age<timeout else 0.0,mode_warning=self.mode_warning)
+        if copy_frame and frame is not None:
+            result['frame']=frame.copy()
+        return result
 
     def stop(self):
         self._stop.set()
+
+
+def sface_model_identifier(recognizer_path):
+    return 'sface-sha256:' + hashlib.sha256(Path(recognizer_path).read_bytes()).hexdigest()
 
 
 class FaceEngine:
@@ -158,7 +166,7 @@ class FaceEngine:
                 raise FileNotFoundError('Download the YuNet and SFace models first (python download_models.py).')
         self.detector=cv2.FaceDetectorYN.create(str(detector_path),'',(640,480),0.9,0.3,5000)
         self.recognizer=cv2.FaceRecognizerSF.create(str(recognizer_path),'')
-        self.identifier='sface-sha256:'+hashlib.sha256(Path(recognizer_path).read_bytes()).hexdigest()
+        self.identifier=sface_model_identifier(recognizer_path)
         self.lock=threading.Lock()
 
     def extract(self, frame):

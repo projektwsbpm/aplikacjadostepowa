@@ -46,6 +46,14 @@ def load_config():
     config.pop('recognizer_path', None)
     return config
 
+def camera_profile(config, identifier):
+    profiles = config.get('camera_profiles', {})
+    if identifier in profiles:
+        return profiles[identifier]
+    return next((d.get('capture', {}) for d in config.get('cameras', [])
+                 if d['identifier'] == identifier), {})
+
+
 def save_config(config):
     config = {k:v for k,v in config.items() if k not in ('detector_path','recognizer_path')}
     APP_DIR.mkdir(parents=True, exist_ok=True)

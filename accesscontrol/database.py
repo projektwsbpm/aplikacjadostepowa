@@ -600,7 +600,7 @@ class Database:
                 cameras=rows(cur.execute('SELECT id,name,device_identifier FROM dbo.cameras WHERE is_enabled=1')),
                 recent_pin=rows(cur.execute("SELECT COALESCE(CONVERT(varchar(36),e.record_id),'sql-'+CONVERT(varchar(30),a.id)) AS record_id,a.finished_at,a.decision FROM dbo.access_attempts a LEFT JOIN dbo.edge_records e ON e.sql_id=a.id AND e.record_type='attempt' WHERE a.method='pin' AND a.decision IN ('granted','denied') AND a.finished_at>=DATEADD(second,?,SYSUTCDATETIME())",-int(current_settings['pin_failure_window_seconds']))))
 
-    def import_edge_record(self, record, validate_current=False, pin=None):
+    def import_edge_record(self, record, validate_current=False, pin=None, *, event_ids=None):
         """One transaction per UUID/version; a lost acknowledgement is safe to retry."""
         def stamp(value):
             return datetime.fromisoformat(value).replace(tzinfo=None) if value else None
@@ -609,12 +609,20 @@ class Database:
             prior=cur.execute('SELECT record_version,sql_id,outcome,reason FROM dbo.edge_records WHERE record_id=?',record['id']).fetchone()
             version=record.get('version',1)
             if prior and prior[0]>=version:
+                if event_ids is not None:
+                    if record['type']=='event':
+                        event_ids.append(prior[1])
+                    else:
+                        event_ids.extend(row[0] for row in cur.execute(
+                            'SELECT id FROM dbo.system_events WHERE access_attempt_id=?',prior[1]))
                 return prior[2],prior[3]
             if record['type']=='event':
                 eid=self.event(cur,record['kind'],record.get('details',{}),
                     camera=record.get('camera'),severity=record.get('severity','info'),recipients=record.get('recipients',()))
                 cur.execute('UPDATE dbo.system_events SET created_at=? WHERE id=?',stamp(record['created_at']),eid)
                 cur.execute('INSERT dbo.edge_records VALUES (?,?,?, ?,NULL,NULL)',record['id'],'event',version,eid)
+                if event_ids is not None:
+                    event_ids.append(eid)
                 return None,None
             self.lock(cur,'FaceAccessControl.Credentials')
             outcome,reason=record['decision'],record.get('reason')
@@ -657,6 +665,8 @@ class Database:
                 eid=self.event(cur,kind,details,user=uid,attempt=aid,
                     severity='warning' if kind in ('access_denied','access_error') else event.get('severity','info'),recipients=recipients)
                 cur.execute('UPDATE dbo.system_events SET created_at=? WHERE id=?',stamp(event['created_at']),eid)
+                if event_ids is not None:
+                    event_ids.append(eid)
             if previous<1 and version>=1:
                 for obs in record.get('observations',[]):
                     cur.execute('INSERT dbo.camera_observations(access_attempt_id,camera_id,candidate_user_id,match_score,face_count,result_code) VALUES (?,?,?,?,?,?)',

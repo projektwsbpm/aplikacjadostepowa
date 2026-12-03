@@ -9,18 +9,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 import cv2
 import numpy as np
-from PySide6.QtCore import QThread, Signal, Qt, QTimer
+from PySide6.QtCore import QThread, Signal, Qt, QTimer, QSize
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QProgressBar, QPlainTextEdit, QFileDialog, QMessageBox,
-    QDoubleSpinBox, QInputDialog, QLineEdit)
-from accesscontrol.config import load_config, load_password, model_directory
+    QDoubleSpinBox, QInputDialog, QLineEdit, QSizePolicy)
+from accesscontrol.config import load_config, load_password, model_directory, camera_profile
 from accesscontrol.database import Database, rows
 from accesscontrol.cameras import Camera, FaceEngine, detect_devices
+from accesscontrol.camera_modes import DEFAULT_MODE, mode_text, probe_capabilities
+from accesscontrol.calibration_report import REPORT_FORMAT
 from accesscontrol.antispoof import AntiSpoofEngine, MODEL_NAME
-from accesscontrol.rules import raw_score
+from accesscontrol.rules import raw_score, score_percent
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 DURATION = 30
 INTERVAL = 0.3
 
@@ -43,6 +45,7 @@ class Task(QThread):
     def __init__(self, action):
         super().__init__()
         self.action = action
+        self.camera = None
 
     def run(self):
         try:
@@ -59,6 +62,7 @@ def collect(task, context, person, device, stage, margin):
         raise ValueError('Niepoprawny zapisany wzorzec twarzy.')
     baseline /= norm
     camera = Camera({**device, 'id': 0})
+    task.camera = camera
     samples = []
     started = time.monotonic()
     last = -1
@@ -108,20 +112,18 @@ def collect(task, context, person, device, stage, margin):
                         sample['reason'] = 'Antyspoofing: '+sample['antispoof']['state']
                     else:
                         sample.update(accepted=True, reason='Przyjęto', embedding=vector.tolist())
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                preview = QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format_RGB888).copy()
-                task.update.emit(dict(preview=preview))
             samples.append(sample)
             task.update.emit(dict(seconds=sample['seconds'], sample=sample, accepted=sum(s['accepted'] for s in samples)))
             delay = INTERVAL-(time.monotonic()-tick)
             if delay > 0:
                 time.sleep(delay)
     finally:
+        task.camera = None
         camera.stop()
         camera.thread.join(timeout=2)
     if task.isInterruptionRequested():
         return None
-    return dict(format='face-access-calibration-v1', app_version=VERSION,
+    return dict(format=REPORT_FORMAT, app_version=VERSION,
         created_utc=datetime.now(timezone.utc).isoformat(), duration_seconds=DURATION,
         user_id=person['user_id'], person=person['name'], template_id=person['template_id'],
         model_identifier=engine.identifier, baseline=baseline.tolist(), camera=device,
@@ -139,6 +141,11 @@ class Window(QWidget):
         self.report = None
         self.task = None
         self.pending_people = False
+        self.camera_modes = {}
+        self.last_preview = None
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setTimerType(Qt.PreciseTimer)
+        self.preview_timer.timeout.connect(self.refresh_preview)
         layout = QVBoxLayout(self)
         intro = QLabel('Zamknij główną aplikację, aby zwolnić kamerę. Wzorzec i konfiguracja zostaną odczytane z jej bazy.\n30 sekund, około 100 próbek. Lekko obracaj głowę, zmieniaj ułożenie włosów, załóż / zdejmij okulary.')
         intro.setWordWrap(True)
@@ -148,17 +155,30 @@ class Window(QWidget):
         self.operator = QComboBox()
         self.person = QComboBox()
         self.device = QComboBox()
+        self.choose_mode = QPushButton('Wybierz tryb kamery')
+        self.capture_info = QLabel()
+        self.capture_info.setWordWrap(True)
+        self.orientation = QComboBox()
+        self.orientation.addItem('Oryginalny',None)
+        self.orientation.addItem('Odbicie lustrzane',1)
+        self.orientation.addItem('Odbicie pionowe',0)
+        self.orientation.addItem('Obrót o 180°',-1)
         self.stage = QComboBox()
         self.stage.addItems(['Różne warianty wyglądu', 'Bez okularów', 'W okularach', 'Zmiana fryzury'])
         self.margin = QDoubleSpinBox()
         self.margin.setRange(0,10)
         self.margin.setValue(2)
-        for title, control in [('Operator',self.operator), ('Osoba / zapisany wzorzec',self.person), ('Kamera',self.device), ('Opis sesji',self.stage), ('Margines poniżej minimum (punkty)',self.margin)]:
+        for title, control in [('Operator',self.operator), ('Osoba / zapisany wzorzec',self.person), ('Kamera',self.device), ('Orientacja podglądu',self.orientation), ('Opis sesji',self.stage), ('Margines poniżej minimum (punkty)',self.margin)]:
             row=QHBoxLayout(); row.addWidget(QLabel(title)); row.addWidget(control); layout.addLayout(row)
+        camera_row = QHBoxLayout()
+        camera_row.addWidget(self.choose_mode)
+        camera_row.addWidget(self.capture_info,1)
+        layout.addLayout(camera_row)
         self.preview = QLabel('Podgląd pojawi się po rozpoczęciu testu')
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(640, 300)
-        layout.addWidget(self.preview)
+        self.preview.setMinimumSize(480, 270)
+        self.preview.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
+        layout.addWidget(self.preview,1)
         self.progress = QProgressBar(); self.progress.setRange(0,30); layout.addWidget(self.progress)
         self.status = QLabel('Wczytywanie konfiguracji…'); self.status.setWordWrap(True); layout.addWidget(self.status)
         row=QHBoxLayout()
@@ -169,6 +189,9 @@ class Window(QWidget):
         layout.addLayout(row)
         self.log=QPlainTextEdit(); self.log.setReadOnly(True); layout.addWidget(self.log)
         self.start.setEnabled(False); self.stop.setEnabled(False); self.export.setEnabled(False)
+        self.choose_mode.setEnabled(False)
+        self.choose_mode.clicked.connect(self.probe_camera_modes)
+        self.device.currentIndexChanged.connect(self.update_camera_mode)
         self.reload.clicked.connect(self.load)
         self.operator.currentIndexChanged.connect(self.load_people)
         self.start.clicked.connect(self.begin)
@@ -179,6 +202,7 @@ class Window(QWidget):
     def busy(self, active):
         for w in (self.reload,self.operator,self.person,self.device,self.stage,self.margin): w.setEnabled(not active)
         self.start.setEnabled(not active and self.person.count()>0 and self.device.count()>0)
+        self.choose_mode.setEnabled(not active and self.device.count()>0)
         self.stop.setEnabled(active)
         self.export.setEnabled(not active and self.report is not None)
 
@@ -192,6 +216,7 @@ class Window(QWidget):
         self.task.start()
 
     def finished(self):
+        self.preview_timer.stop()
         self.busy(False)
         if self.pending_people:
             self.pending_people=False
@@ -199,7 +224,8 @@ class Window(QWidget):
 
     def load(self):
         if self.task and self.task.isRunning(): return
-        self.report=None; self.person.clear(); self.context=None
+        self.report=None; self.person.clear(); self.device.clear(); self.context=None
+        self.choose_mode.setEnabled(False); self.start.setEnabled(False); self.export.setEnabled(False)
         try:
             cfg=load_config()
             if not cfg.get('server') or not cfg.get('database'):
@@ -215,7 +241,7 @@ class Window(QWidget):
                 engine=FaceEngine(folder/'face_detection_yunet_2023mar.onnx',folder/'face_recognition_sface_2021dec.onnx')
                 pad=AntiSpoofEngine(folder/MODEL_NAME)
                 operators=[o for o in db.operators() if {'users.view','settings.manage'} <= db.permissions(o['id'])]
-                return dict(db=db,settings=settings,engine=engine,pad=pad,operators=operators,devices=detect_devices())
+                return dict(db=db,settings=settings,engine=engine,pad=pad,operators=operators,devices=detect_devices(),config=cfg)
             self.launch(setup,self.loaded)
         except Exception as exc: self.failure(str(exc))
 
@@ -249,16 +275,84 @@ class Window(QWidget):
         for p in people: self.person.addItem(f"{p['name']} — wzorzec {p['template_id']}",p)
         if not people: self.status.setText('Brak wzorców zgodnych z modelem SFace z tego folderu.')
 
+    def capture_profile(self, device):
+        identifier = device['identifier']
+        profile = dict(camera_profile(self.context['config'], identifier))
+        if identifier in self.camera_modes:
+            profile['mode'] = self.camera_modes[identifier]
+        return profile
+
+    def update_camera_mode(self):
+        device = self.device.currentData()
+        if device is None:
+            self.capture_info.clear()
+            return
+        mode = self.capture_profile(device).get('mode') or DEFAULT_MODE
+        self.capture_info.setText('Wybrany tryb: ' + mode_text(mode))
+
+    def probe_camera_modes(self):
+        device = self.device.currentData()
+        if device is not None:
+            self.launch(lambda task: probe_capabilities(device),
+                        lambda capabilities: self.select_camera_mode(device, capabilities))
+
+    def select_camera_mode(self, device, capabilities):
+        modes = capabilities['modes']
+        if not modes:
+            QMessageBox.information(self,'Tryb kamery',capabilities['error'] or 'Brak dostępnych trybów.')
+            return
+        titles = [mode_text(mode) for mode in modes]
+        current = mode_text(self.capture_profile(device).get('mode') or DEFAULT_MODE)
+        selected, accepted = QInputDialog.getItem(self,'Tryb kamery','Rozdzielczość i FPS',
+            titles,titles.index(current) if current in titles else 0,False)
+        if accepted:
+            self.camera_modes[device['identifier']] = modes[titles.index(selected)]
+            self.update_camera_mode()
+
     def begin(self):
         self.report=None; self.log.clear(); self.progress.setValue(0)
         context=self.context; person=self.person.currentData(); device=self.device.currentData()
+        device=dict(device,capture=self.capture_profile(device))
         stage=self.stage.currentText(); margin=self.margin.value()
+        self.last_preview=None
+        self.preview.setText('Oczekiwanie na obraz…')
+        self.update_camera_mode()
         self.status.setText('Uruchamianie kamery…')
         self.launch(lambda task: collect(task,context,person,device,stage,margin),self.completed)
+        mode=device['capture'].get('mode') or DEFAULT_MODE
+        self.preview_timer.start(max(16,round(1000 / mode['fps'])))
+
+    def refresh_preview(self):
+        camera = self.task.camera if self.task else None
+        if camera is None:
+            return
+        snapshot = camera.snapshot(copy_frame=False)
+        frame = snapshot['frame']
+        if frame is None:
+            if self.last_preview is not None:
+                self.preview.setText('Brak aktualnego obrazu z kamery.')
+                self.last_preview = None
+            return
+        orientation = self.orientation.currentData()
+        target = QSize(frame.shape[1],frame.shape[0]).scaled(self.preview.contentsRect().size(),Qt.KeepAspectRatio)
+        signature = snapshot['timestamp'],orientation,target
+        if signature == self.last_preview or target.isEmpty():
+            return
+        self.last_preview = signature
+        image = cv2.resize(frame,(target.width(),target.height()),interpolation=cv2.INTER_LINEAR)
+        if orientation is not None:
+            image = cv2.flip(image,orientation)
+        preview = QImage(image.data,image.shape[1],image.shape[0],image.strides[0],QImage.Format_BGR888)
+        self.preview.setPixmap(QPixmap.fromImage(preview))
+        if snapshot['actual_mode']:
+            fps = snapshot['measured_fps']
+            info = f"Odczyt sterownika: {mode_text(snapshot['actual_mode'])} · zmierzone: {fps:.1f} FPS"
+            if snapshot['mode_warning']:
+                info += ' · ' + snapshot['mode_warning']
+            if info != self.capture_info.text():
+                self.capture_info.setText(info)
 
     def update_sample(self, update):
-        if 'preview' in update:
-            self.preview.setPixmap(QPixmap.fromImage(update['preview']).scaled(640,360,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         if 'sample' in update:
             s=update['sample']; score=f" | podobieństwo {s['score']:.2f}" if 'score' in s else ''
             self.progress.setValue(int(update['seconds']))
@@ -274,7 +368,10 @@ class Window(QWidget):
             message=f"Przyjęto {summary['accepted']} próbek. Minimum {summary['minimum']:.2f}, mediana {summary['median']:.2f}, maksimum {summary['maximum']:.2f}."
         else: message='Nie przyjęto żadnych próbek.'
         proposal=summary['proposed_threshold']
-        message+=f' Proponowany próg: {proposal:.2f}.' if proposal is not None else ' Za mało próbek do propozycji progu (minimum 20).'
+        if proposal is not None:
+            message+=f' Proponowany próg: {proposal:.2f} SFace → {score_percent(proposal / 100):.2f} pkt decyzji.'
+        else:
+            message+=' Za mało próbek do propozycji progu (minimum 20).'
         message+=' Baza nie została zmieniona. Zapisz dump do analizy.'
         self.status.setText(message); self.log.appendPlainText('\n'+message)
         self.log.appendPlainText(report['scope'])

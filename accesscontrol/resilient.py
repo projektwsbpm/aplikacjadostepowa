@@ -33,6 +33,9 @@ def synchronized_record_line(record):
     else:
         stamp=record['created_at']
         fields=[label(record['kind'])]
+        camera_name=record.get('details',{}).get('camera')
+        if camera_name:
+            fields.append(str(camera_name))
     original_time=datetime.fromisoformat(stamp).astimezone().strftime('%Y-%m-%d %H:%M:%S')
     return ' · '.join([original_time,*fields])
 
@@ -54,6 +57,7 @@ class ResilientDatabase:
         self.schema_ready=False
         self.reported_offline_zone=None
         self.report_simulated_recovery=False
+        self.logged_event_ids=set()
         self.set_flags(config,initial=True)
 
     def set_flags(self, config, initial=False):
@@ -148,6 +152,11 @@ class ResilientDatabase:
             return None
         return matches[0] if len(matches)==1 and matches[0] in (1,2,3) else None
 
+    def _import_logged_record(self, record):
+        event_ids=[]
+        self.sql.import_edge_record(record,event_ids=event_ids)
+        self.logged_event_ids.update(event_ids)
+
     def maintenance(self, sync=True):
         with self.lock:
             if self.online and sync:
@@ -167,7 +176,7 @@ class ResilientDatabase:
                         if record['type']=='attempt' and record['decision']=='pending' and record['id'] not in self.attempts:
                             record.update(decision='error',reason='interrupted',finished_at=utcnow(),version=record['version']+1)
                             self._add_event(record,'access_error',{'reason':'interrupted'})
-                        self.sql.import_edge_record(record)
+                        self._import_logged_record(record)
                         self.card.acknowledge(record)
                         copied+=1
                         if record['type']=='attempt':
@@ -203,7 +212,7 @@ class ResilientDatabase:
             for record in list(self.alerts):
                 try:
                     if self.online:
-                        self.sql.import_edge_record(record)
+                        self._import_logged_record(record)
                     else:
                         self.card.write_record(record)
                 except Exception as exc:
@@ -263,10 +272,15 @@ class ResilientDatabase:
             last_name=users.get(r.get('user_id'),{}).get('last_name'),method=r['method'],decision=r['decision'],reason_code=r.get('reason'))
             for r in sorted(self.card.records(),key=lambda r:r.get('started_at',''),reverse=True) if r['type']=='attempt'][:500]
 
-    def events(self, operator, **filters):
-        self._authorize(operator,'diagnostics.view')
-        if self.online: return self._admin('events',operator,**filters)
-        return []  # Current offline events are emitted directly into diagnostics.
+    def events(self, operator, *, live=False, **filters):
+        with self.lock:
+            self._authorize(operator,'diagnostics.view')
+            if not self.online:
+                return []  # Current offline events are emitted directly into diagnostics.
+            events=self._admin('events',operator,**filters)
+            if live:
+                return [event for event in events if event['id'] not in self.logged_event_ids]
+            return events
 
     def register_cameras(self, operator, devices):
         self._authorize(operator,'settings.manage')
@@ -406,22 +420,27 @@ class ResilientDatabase:
             self.attempts[aid]=record
             return result
 
-    def record_event(self, kind, details, recipients=(), camera=None):
+    def record_event(self, kind, details, recipients=(), camera=None, *, already_logged=False):
         record=dict(id=str(uuid.uuid4()),type='event',version=1,kind=kind,details=details,camera=camera,
             severity='warning' if recipients else 'info',recipients=list(recipients),created_at=utcnow())
         with self.lock:
             if self.online and not self.simulate_db:
-                try: self.sql.import_edge_record(record);return
+                try:
+                    if already_logged:
+                        self._import_logged_record(record)
+                    else:
+                        self.sql.import_edge_record(record)
+                    return
                 except Exception as exc:
                     if not self._connection_error(exc): raise
                     self._down()
             self.card.write_record(record)
 
     def record_power_event(self, kind, observed_at):
-        self.record_event(kind,{'observed_at':observed_at},('client','service'))
+        self.record_event(kind,{'observed_at':observed_at},('client','service'),already_logged=True)
 
     def record_start_spam(self):
-        self.record_event('login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30},('security',))
+        self.record_event('login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30},('security',),already_logged=True)
 
-    def camera_event(self, camera, kind, details, recipients=()):
-        self.record_event(kind,details,recipients,camera)
+    def camera_event(self, camera, kind, details, recipients=(), *, already_logged=False):
+        self.record_event(kind,details,recipients,camera,already_logged=already_logged)

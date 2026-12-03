@@ -11,12 +11,14 @@ from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from .checkbox_style import apply_checkbox_style
 from . import __version__
-from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory
+from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory, camera_profile
 from .database import Database
 from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
 from .boot import boot_system
-from .cameras import detect_devices
+from .cameras import detect_devices, sface_model_identifier
+from .calibration_report import load_threshold_proposal
+from .rules import validate_settings
 from .camera_modes import probe_capabilities, mode_text
 from .service import AccessService
 from .input_guard import StartRequestGuard
@@ -513,6 +515,7 @@ class MainWindow(W.QMainWindow):
             self.setting_fields[key]=field
             form.addRow(SETTING_LABELS[key],field)
         form.addRow(W.QLabel('Dopasowanie: skala 0–100 pkt po kalibracji (51 SFace → 80 pkt); nie jest prawdopodobieństwem.'))
+        form.addRow(button('Wczytaj raport kalibracji JSON',self.import_calibration))
         form.addRow(button('Zapisz ustawienia',self.save_settings))
         form.addRow(button('Przywróć domyślne',self.restore_default_settings))
         form.addRow(button('Usuń historię starszą niż okres retencji',self.apply_retention))
@@ -701,7 +704,7 @@ class MainWindow(W.QMainWindow):
             return dict(role_codes=role_codes,operators=operators,op=op,permissions=perms,settings=settings,
                         people=db.people(op) if 'users.view' in perms else [],
                         history=db.history(op) if 'history.view' in perms else [],
-                        events=db.events(op,since=self.session_started_at) if 'diagnostics.view' in perms else [],
+                        events=db.events(op,since=self.session_started_at,live=True) if 'diagnostics.view' in perms else [],
                         roles=roles)
         def done(data):
             self.permissions=data['permissions']
@@ -972,11 +975,7 @@ class MainWindow(W.QMainWindow):
         self.run(detect_devices,done)
 
     def camera_profile(self, identifier):
-        profiles=self.config.get('camera_profiles',{})
-        if identifier in profiles:
-            return profiles[identifier]
-        return next((d.get('capture',{}) for d in self.config.get('cameras',[])
-                     if d['identifier']==identifier),{})
+        return camera_profile(self.config, identifier)
 
     def update_camera_profile_labels(self, *_):
         for combo,field in self.camera_profile_labels:
@@ -1069,6 +1068,40 @@ class MainWindow(W.QMainWindow):
         save_config(self.config)
         self.service.config=self.config
         self.run(self.service.load_models,lambda identifier:self.log('Wczytano modele: '+identifier,'success'))
+
+    def import_calibration(self):
+        path,_=W.QFileDialog.getOpenFileName(self,'Wczytaj raport kalibracji','','Raport JSON (*.json)')
+        if not path:
+            return
+        try:
+            engine=self.service.engine if self.service else None
+            if engine is None:
+                model_file=model_directory()/'face_recognition_sface_2021dec.onnx'
+                if not model_file.is_file():
+                    raise ValueError('Brak pliku modelu SFace. Wczytaj modele przed importem raportu.')
+                identifier=sface_model_identifier(model_file)
+            else:
+                identifier=engine.identifier
+            raw,proposal=load_threshold_proposal(path,identifier)
+            keys=('face_grant_threshold','face_pin_threshold','face_camera_check_threshold')
+            labels=[f'{SETTING_LABELS[key]} ({self.setting_fields[key].value():.2f} pkt)' for key in keys]
+            target,accepted=W.QInputDialog.getItem(
+                self,'Próg z kalibracji',
+                f'Propozycja z próby jednej osoby: {raw:.2f} SFace → {proposal:.2f} pkt decyzji.\n'
+                'Wybierz próg do uzupełnienia w formularzu.',
+                labels,0,False)
+            if not accepted:
+                return
+            key=keys[labels.index(target)]
+            values={name:field.value() for name,field in self.setting_fields.items()}
+            values[key]=proposal
+            validate_settings(values)
+        except (OSError,ValueError) as exc:
+            W.QMessageBox.warning(self,'Import kalibracji',error_text(exc))
+            return
+        self.setting_fields[key].setValue(proposal)
+        W.QMessageBox.information(self,'Import kalibracji',
+            'Wartość wpisano do formularza. Aby ją zastosować, wybierz „Zapisz ustawienia”.')
 
     def save_settings(self):
         settings={key:field.value() for key,field in self.setting_fields.items()}
@@ -1219,7 +1252,7 @@ class MainWindow(W.QMainWindow):
                 def record():
                     try:
                         for args in changes:
-                            db.camera_event(*args)
+                            db.camera_event(*args,already_logged=True)
                     finally:
                         self.camera_log_busy=False
                 self.run(record,exclusive=False)

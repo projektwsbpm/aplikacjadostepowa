@@ -1,3 +1,13 @@
+## 1.4.11
+
+- Prevent the live diagnostics console from replaying records already displayed in the SD-to-SQL synchronization block or logged directly. Keep all records in SQL history.
+
+## 1.4.10
+
+- Decouple the calibration preview from face sampling, expose camera capture modes and show negotiated and measured FPS.
+- Add mirror and 180-degree preview orientation in the standalone calibrator.
+- Import the SFace calibration proposal into a selected decision threshold with scale conversion and validation.
+
 ## 1.4.9
 
 - Keep the event history filter open while selecting multiple types and cap its size with a scrollable list.

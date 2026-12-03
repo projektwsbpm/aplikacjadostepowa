@@ -81,7 +81,12 @@ def test_sql_end_to_end(tmp_path):
         assert edge.finish_attempt(entry,Decision('granted','face_match',person))==('granted','face_match')
         queued=copy.deepcopy(next(r for r in card.records(True) if r['type']=='attempt'))
         edge.set_flags({'simulate_db_failure':False});edge.health()
-        db.import_edge_record(queued);db.import_edge_record(queued)
+        replay_ids=[]
+        db.import_edge_record(queued,event_ids=replay_ids)
+        db.import_edge_record(queued)
+        assert replay_ids
+        assert set(replay_ids)<={event['id'] for event in edge.events(admin)}
+        assert set(replay_ids).isdisjoint(event['id'] for event in edge.events(admin,live=True))
         assert db.read('SELECT COUNT(*) AS n FROM dbo.edge_records WHERE record_id=?',entry)[0]['n']==1
         assert db.read('SELECT decision FROM dbo.access_attempts WHERE id=(SELECT sql_id FROM dbo.edge_records WHERE record_id=?)',entry)[0]['decision']=='granted'
         assert not card.records(True)

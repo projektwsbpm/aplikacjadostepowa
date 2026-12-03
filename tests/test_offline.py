@@ -257,3 +257,41 @@ def test_simulated_sql_recovery_reports_empty_queue_once(tmp_path):
     assert db.health()
     assert db.health()
     assert messages.count(('Synchronizacja SD → SQL zakończona: kolejka jest pusta.','success'))==1
+
+
+def test_live_diagnostics_skip_synchronized_events_but_keep_sql_history(tmp_path):
+    class DiagnosticSQL(SQL):
+        def __init__(self):
+            super().__init__()
+            self.data['permissions'].append(dict(operator_id=1,code='diagnostics.view'))
+            self.diagnostic_events=[]
+
+        def import_edge_record(self, record, *, event_ids=None, **kwargs):
+            result=super().import_edge_record(record,**kwargs)
+            event_id=len(self.diagnostic_events)+1
+            self.diagnostic_events.extend(
+                dict(id=event_id,event_type=record['kind'],recipient_type=recipient)
+                for recipient in record.get('recipients') or (None,))
+            if event_ids is not None:
+                event_ids.append(event_id)
+            return result
+
+        def events(self, operator, **filters):
+            return self.diagnostic_events
+
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    sql=DiagnosticSQL()
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    assert db.health()
+    db.set_flags({'simulate_db_failure':True})
+    db.camera_event(1,'camera_unavailable',{'camera':'Camera A'},('service','client'),already_logged=True)
+    db.set_flags({'simulate_db_failure':False})
+    assert db.health()
+    db.camera_event(1,'camera_online',{'camera':'Camera A'},already_logged=True)
+    db.camera_event(1,'camera_night_mode',{'camera':'Camera A'})
+
+    assert [event['event_type'] for event in db.events(1,live=True)]==['camera_night_mode']
+    archived=db.events(1)
+    assert {e['recipient_type'] for e in archived if e['event_type']=='camera_unavailable'}=={'service','client'}
+    assert any(e['event_type']=='database_offline_restored' for e in archived)
+    assert any(e['event_type']=='camera_online' for e in archived)

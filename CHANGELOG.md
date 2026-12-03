@@ -1,3 +1,8 @@
+## 1.4.5
+
+- Validate names, PIN strength and PIN availability before enrollment capture. Keep the form and scan open on save errors or declined duplicate-face exceptions.
+- Use high-contrast checkbox indicators throughout the desktop application and monitor.
+
 ## 1.4.4
 
 - Block duplicate accounts when both name fields and the face template match, including on rename or face replacement.

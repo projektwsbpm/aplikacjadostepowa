@@ -213,7 +213,30 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     parent=QWidget()
     messages=[]
     parent.log=lambda text,kind:messages.append(text)
+    from unittest.mock import Mock
+    from accesscontrol.face_conflicts import FaceConflict, DuplicatePerson
+    parent.db=Mock()
+    parent.operator=1
+    parent.permissions=set()
+    parent.run=lambda work,callback,exclusive=False:callback(work())
     dialog=EnrollmentDialog(parent,service)
+    dialog.show_sample(dict(camera_id=1,count=1))
+    assert not dialog.capture.isEnabled() and not dialog.ready_to_scan
+    dialog.capture_face()
+    assert dialog.captured is None
+    dialog.first.setText('Test')
+    dialog.last.setText('Person')
+    dialog.pin.setText('1212')
+    dialog.check_data()
+    parent.db.check_registration_pin.assert_not_called()
+    dialog.pin.setText('4826')
+    parent.db.check_registration_pin.side_effect=ValueError('This PIN is already assigned. Choose another code.')
+    dialog.check_data()
+    assert not dialog.ready_to_scan and 'przypisany' in dialog.status.text()
+    parent.db.check_registration_pin.side_effect=None
+    dialog.pin.setText('5937')
+    dialog.check_data()
+    assert dialog.ready_to_scan
     dialog.timer.stop()
     assert dialog.preview_timer.interval()==33
     dialog.inflight=True
@@ -236,8 +259,16 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     assert dialog.capture.isEnabled() and not dialog.save.isEnabled()
     dialog.capture_face()
     assert dialog.save.isEnabled()
-    dialog.first.setText('Test');dialog.last.setText('Person');dialog.pin.setText('5937')
+    conflict=FaceConflict([(2,'Another Person',90,b'example')])
+    parent.db.save_person.side_effect=[DuplicatePerson('Osoba już istnieje'),conflict,conflict,None]
     dialog.accept()
+    assert not dialog.closed and 'już istnieje' in dialog.saved.text()
+    monkeypatch.setattr(dialog,'confirm_conflict',lambda error:False)
+    dialog.accept()
+    assert not dialog.closed and dialog.save.isEnabled() and dialog.pin.text()=='5937'
+    monkeypatch.setattr(dialog,'confirm_conflict',lambda error:True)
+    dialog.accept()
+    assert parent.db.save_person.call_args.kwargs['approved']==conflict.approval
     assert dialog.result()==QDialog.Accepted
     assert not dialog.preview_timer.isActive() and not dialog.timer.isActive()
     assert messages and not any('5937' in m for m in messages)

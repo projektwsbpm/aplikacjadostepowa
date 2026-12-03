@@ -238,7 +238,7 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     dialog.check_data()
     assert dialog.ready_to_scan
     dialog.timer.stop()
-    assert dialog.preview_timer.interval()==33
+    assert dialog.preview_timer.interval()==20
     dialog.inflight=True
     dialog.refresh_preview()
     assert dialog.inflight and not dialog.preview.pixmap().isNull()

@@ -33,7 +33,7 @@ def test_button_and_space_count_while_busy_without_new_scan(tmp_path,monkeypatch
     window=gui.MainWindow()
     alerts=[]
     window.db=SimpleNamespace(record_start_spam=lambda:alerts.append(1))
-    window.service=SimpleNamespace(pending=None,active_attempt=1,stop_cameras=lambda:None)
+    window.service=SimpleNamespace(pending=None,active_attempt=1,cameras=[],stop_cameras=lambda:None)
     window.busy=True
     window.apply_permissions()
     def run(work,success=None,exclusive=True):

@@ -47,3 +47,20 @@ def test_scan_waits_five_seconds_but_enrollment_and_idle_do_not(monkeypatch):
     assert events[1][2]==('service',)
     assert len(progress)==2
     assert now[0]<106
+
+
+def test_simulated_camera_failure_uses_pin_without_restart():
+    methods=[]
+    db=SimpleNamespace(settings=lambda:(1,DEFAULT_SETTINGS),
+                       start_attempt=lambda method,revision:methods.append(method) or 1,
+                       submit_pin=lambda *args:('granted','pin_match'))
+    service=AccessService(db,{})
+    service.cameras=[SimpleNamespace(device={'id':i,'name':str(i)},
+                                     snapshot=lambda *args:dict(state='online')) for i in (1,2)]
+    assert not service.pin_only(DEFAULT_SETTINGS)
+    service.simulate_camera_failure=True
+    assert service.scan()==dict(outcome='pending',reason='both_cameras_unavailable')
+    assert methods==['pin']
+    assert service.submit_pin('5937')==dict(outcome='granted',reason='pin_match')
+    service.simulate_camera_failure=False
+    assert not service.pin_only(DEFAULT_SETTINGS)

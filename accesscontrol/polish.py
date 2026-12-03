@@ -94,7 +94,7 @@ LABELS = {
     'service':'Serwis','administrator':'Administrator','client':'Klient','security':'Ochrona','simulated':'symulacja',
     'schema_initialized':'Zainicjalizowano schemat bazy','settings_changed':'Zmieniono ustawienia',
     'person_saved':'Zapisano osobę','pin_changed':'Zmieniono PIN','pin_tested':'Sprawdzono PIN','person_deleted':'Usunięto osobę',
-    'face_enrolled':'Zarejestrowano twarz','role_saved':'Zapisano rolę','operator_saved':'Zapisano operatora',
+    'face_enrolled':'Zarejestrowano twarz','role_saved':'Zapisano rolę','role_deleted':'Usunięto rolę','operator_saved':'Zapisano operatora',
     'permission_conflict_changed':'Zmieniono konflikt uprawnień','cameras_configured':'Skonfigurowano kamery',
     'access_started':'Rozpoczęto próbę wejścia','access_granted':'Zatwierdzono wejście','access_denied':'Odmowa wejścia',
     'access_pending':'Oczekiwanie na PIN','access_retry':'Wymagana ponowna próba','access_error':'Błąd próby wejścia',

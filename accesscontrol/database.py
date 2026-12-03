@@ -367,6 +367,22 @@ class Database:
                 cur.execute('INSERT dbo.role_permissions VALUES (?,?)',role,pid)
             self.event(cur,'role_saved',{'role_id':role,'permissions':sorted(codes)},operator)
 
+    def delete_role(self, operator, role):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'roles.manage')
+            self.lock(cur,'FaceAccessControl.Roles')
+            row=cur.execute('SELECT name,is_builtin FROM dbo.roles WHERE id=?',role).fetchone()
+            if row is None:
+                raise ValueError('Wybrana rola już nie istnieje.')
+            name,is_builtin=row
+            if is_builtin:
+                raise ValueError('Nie można usunąć roli wbudowanej.')
+            if cur.execute('SELECT TOP (1) 1 FROM dbo.operators WHERE role_id=?',role).fetchone():
+                raise ValueError('Nie można usunąć roli przypisanej do operatora.')
+            cur.execute('DELETE dbo.role_permissions WHERE role_id=?',role)
+            cur.execute('DELETE dbo.roles WHERE id=?',role)
+            self.event(cur,'role_deleted',{'role_id':role,'name':name},operator)
+
     def save_operator(self, operator, login, display, role, target=None):
         if not login.strip() or not display.strip():
             raise ValueError('Provide login and display name.')

@@ -235,3 +235,16 @@ def test_ambiguous_pin_selects_matched_account_and_checks_its_zone(tmp_path):
         assert db.finish_attempt(aid, decision)[0] == 'pending'
         assert db.submit_pin(aid, pin, DEFAULT_SETTINGS)[1] == expected
         assert any(e['details'].get('candidate_ids') == [1, 2] for e in db.attempts[aid]['events'])
+
+
+def test_simulated_sql_recovery_reports_empty_queue_once(tmp_path):
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    messages=[]
+    db=ResilientDatabase(SQL(),{'controller_id':DEFAULT_CONTROLLER},
+                         lambda *args:messages.append(args),card)
+    db.health()
+    db.set_flags({'simulate_db_failure':True})
+    db.set_flags({'simulate_db_failure':False})
+    assert db.health()
+    assert db.health()
+    assert messages.count(('Synchronizacja SD → SQL zakończona: kolejka jest pusta.','success'))==1

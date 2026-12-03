@@ -1,3 +1,11 @@
+## 1.4.6
+
+- Report SD-to-SQL synchronization after a simulated SQL outage, including an empty queue.
+- Simulate failure of both configured cameras without restarting the application to exercise PIN-only entry.
+- Allow deleting custom roles without operator assignments and audit each deletion.
+- Enlarge event history filter checkboxes and their clickable rows.
+- Refresh the enrollment preview at up to 50 FPS and resize the frame before rendering.
+
 ## 1.4.5
 
 - Validate names, PIN strength and PIN availability before enrollment capture. Keep the form and scan open on save errors or declined duplicate-face exceptions.

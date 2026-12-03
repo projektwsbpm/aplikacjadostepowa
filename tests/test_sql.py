@@ -20,6 +20,19 @@ def test_sql_end_to_end(tmp_path):
         admin=db.operators()[0]['id']
         from accesscontrol.maintenance import initialize_database
         initialize_database(db.config,db.password,admin)  # Real spawned maintenance on an existing DB.
+        builtin=next(r['id'] for r in db.roles() if r['is_builtin'] and r['name']=='Administrator')
+        with pytest.raises(ValueError,match='wbudowanej'):
+            db.delete_role(admin,builtin)
+        db.save_role(admin,'Test history role',['history.view'])
+        role=next(r['id'] for r in db.roles() if r['name']=='Test history role')
+        db.save_operator(admin,'fac-test-custom','Test operator',role)
+        with pytest.raises(ValueError,match='przypisanej'):
+            db.delete_role(admin,role)
+        operator=next(o['id'] for o in db.operators() if o['login']=='fac-test-custom')
+        db.save_operator(admin,'fac-test-custom','Test operator',builtin,target=operator)
+        db.delete_role(admin,role)
+        assert all(r['id']!=role for r in db.roles())
+        assert db.events(admin,event_types=['role_deleted'])
         db.record_power_event('emergency_power','2026-12-02T08:00:00+00:00')
         db.record_power_event('primary_power_restored','2026-12-02T08:01:00+00:00')
         power_notices=db.read("SELECT e.event_type,n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type IN ('emergency_power','primary_power_restored')")

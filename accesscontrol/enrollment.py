@@ -66,6 +66,7 @@ class EnrollmentDialog(W.QDialog):
         self.preview=W.QLabel('Oczekiwanie na obraz…')
         self.preview.setAlignment(C.Qt.AlignCenter)
         self.preview.setMinimumSize(480,300)
+        self.preview.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Ignored)
         self.preview.setStyleSheet('background:#0b1220;')
         layout.addWidget(self.preview,1)
         self.status=W.QLabel('Ustaw jedną twarz przed kamerą i spójrz w obiektyw.')
@@ -96,7 +97,7 @@ class EnrollmentDialog(W.QDialog):
         self.preview_timer=C.QTimer(self)
         self.preview_timer.setTimerType(C.Qt.PreciseTimer)
         self.preview_timer.timeout.connect(self.refresh_preview)
-        self.preview_timer.start(33)
+        self.preview_timer.start(20)
         self.finished.connect(self.stop_preview)
         if creating:
             for field in (self.first,self.last,self.pin):
@@ -188,7 +189,7 @@ class EnrollmentDialog(W.QDialog):
             self.last_diagnostic_at=now
 
     def refresh_preview(self):
-        """Render cached camera frames at ~30 Hz without waiting for inference."""
+        """Render the latest frame at up to 50 Hz without waiting for inference."""
         if self.closed or not self.ready_to_scan or self.saving:
             return
         camera_id=self.camera.currentData()
@@ -214,9 +215,13 @@ class EnrollmentDialog(W.QDialog):
                 and analysis['frame'].shape==frame.shape):
             for x,y,w,h in analysis.get('boxes',[]):
                 cv2.rectangle(frame,(x,y),(x+w,y+h),(0,200,0) if analysis['count']==1 else (0,180,255),2)
-        rgb=cv2.cvtColor(cv2.flip(frame,1),cv2.COLOR_BGR2RGB)
-        image=G.QImage(rgb.data,rgb.shape[1],rgb.shape[0],rgb.strides[0],G.QImage.Format_RGB888).copy()
-        self.preview.setPixmap(G.QPixmap.fromImage(image).scaled(self.preview.size(),C.Qt.KeepAspectRatio,C.Qt.FastTransformation))
+        target=C.QSize(frame.shape[1],frame.shape[0]).scaled(self.preview.contentsRect().size(),C.Qt.KeepAspectRatio)
+        if target.isEmpty():
+            return
+        bgr=cv2.resize(frame,(target.width(),target.height()),interpolation=cv2.INTER_LINEAR)
+        mirrored=cv2.flip(bgr,1)
+        image=G.QImage(mirrored.data,mirrored.shape[1],mirrored.shape[0],mirrored.strides[0],G.QImage.Format_BGR888)
+        self.preview.setPixmap(G.QPixmap.fromImage(image))
 
     def capture_face(self):
         if not self.ready_to_scan or self.saving:

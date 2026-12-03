@@ -37,12 +37,16 @@ class ResilientDatabase:
         self.last_probe=0.0
         self.schema_ready=False
         self.reported_offline_zone=None
+        self.report_simulated_recovery=False
         self.set_flags(config,initial=True)
 
     def set_flags(self, config, initial=False):
         with self.lock:
             self.config.update(config)
+            previous_simulation=self.simulate_db if not initial else False
             self.simulate_db=bool(self.config.get('simulate_db_failure'))
+            if previous_simulation and not self.simulate_db:
+                self.report_simulated_recovery=True
             self.card.failed=bool(self.config.get('simulate_sd_failure'))
             self.card.full=bool(self.config.get('simulate_sd_full'))
             for key,active in [('sd_unavailable',self.card.failed),('sd_full',self.card.full),
@@ -140,6 +144,8 @@ class ResilientDatabase:
                     attempts_total=sum(r['type']=='attempt' for r in pending)
                     if pending:
                         self.notify(f'Synchronizacja SD → SQL: rozpoczęto. Historia prób wejścia: {attempts_total}; pozostałe zdarzenia: {len(pending)-attempts_total}.','info')
+                    elif self.report_simulated_recovery:
+                        self.notify('Synchronizacja SD → SQL zakończona: kolejka jest pusta.','success')
                     for record in pending:
                         # A persisted pending session cannot be resumed after a restart.
                         if record['type']=='attempt' and record['decision']=='pending' and record['id'] not in self.attempts:
@@ -156,6 +162,7 @@ class ResilientDatabase:
                                 self.notify(f'Synchronizacja SD → SQL: potwierdzono {attempts_copied}/{attempts_total} wpisów historii prób wejścia.','technical')
                     if pending:
                         self.notify(f'Synchronizacja SD → SQL zakończona: {attempts_copied} wpisów historii prób wejścia (w tym {granted_copied} przyznanych wejść) i {copied-attempts_copied} pozostałych zdarzeń. Brak zaległych wpisów z tej partii.','success')
+                    self.report_simulated_recovery=False
                 except Exception as exc:
                     problem='błąd połączenia SQL' if self._connection_error(exc) else ('błąd karty SD' if isinstance(exc,OSError) else 'błąd zapisu')
                     remaining=str(len(pending)-copied) if pending else 'nieustalona liczba'

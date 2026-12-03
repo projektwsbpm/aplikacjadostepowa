@@ -241,6 +241,13 @@ class MainWindow(W.QMainWindow):
         else:
             self.log('Zapisano ustawienia symulacji. Zostaną sprawdzone przy połączeniu lub następnym starcie.','info')
 
+    def toggle_camera_failure(self, enabled):
+        if not self.service or len(self.service.cameras)!=2:
+            return
+        self.service.simulate_camera_failure=enabled
+        self.log('Włączono symulację awarii obu kamer.' if enabled
+                 else 'Wyłączono symulację awarii obu kamer.')
+
     def poll_backend(self):
         if self.booting or self.health_busy or self.busy or not isinstance(self.db,ResilientDatabase) or time.monotonic()<self.health_due:
             return
@@ -398,7 +405,7 @@ class MainWindow(W.QMainWindow):
         identity_layout.addWidget(self.identity_tabs)
         for title,table_name,actions in [
             ('Operatorzy','operators_table',[('Dodaj operatora','operators.manage',self.add_operator),('Edytuj zaznaczonego operatora','operators.manage',self.edit_operator)]),
-            ('Role i uprawnienia','roles_table',[('Dodaj rolę','roles.manage',self.add_role),('Edytuj zaznaczoną rolę','roles.manage',self.edit_role),('Konflikty uprawnień (zaawansowane)','roles.manage',self.edit_conflicts)])]:
+            ('Role i uprawnienia','roles_table',[('Dodaj rolę','roles.manage',self.add_role),('Edytuj zaznaczoną rolę','roles.manage',self.edit_role),('Usuń zaznaczoną rolę','roles.manage',self.delete_role),('Konflikty uprawnień (zaawansowane)','roles.manage',self.edit_conflicts)])]:
             page=W.QWidget()
             page_layout=W.QVBoxLayout(page)
             bar=W.QHBoxLayout()
@@ -526,6 +533,9 @@ class MainWindow(W.QMainWindow):
             self.simulation_fields[key]=field
             simulation_layout.addRow(field)
             field.toggled.connect(self.change_simulation)
+        self.camera_failure=W.QCheckBox('Symuluj awarię obu kamer (wejście tylko PIN-em)')
+        self.camera_failure.toggled.connect(self.toggle_camera_failure)
+        simulation_layout.addRow(self.camera_failure)
         self.sd_capacity.editingFinished.connect(self.change_simulation)
         self.sd_status=W.QLabel('Karta SD: oczekiwanie na sprawdzenie')
         self.sd_status.setWordWrap(True)
@@ -605,6 +615,10 @@ class MainWindow(W.QMainWindow):
         offline=isinstance(self.db,ResilientDatabase) and not self.db.online
         self.settings_group.setEnabled(not bootstrap and allowed and not offline)
         self.simulation_group.setEnabled(allowed and not self.booting)
+        two_cameras=bool(self.service and len(self.service.cameras)==2)
+        with C.QSignalBlocker(self.camera_failure):
+            self.camera_failure.setChecked(two_cameras and self.service.simulate_camera_failure)
+        self.camera_failure.setEnabled(two_cameras)
         if offline:
             for control in self.actions: control.setEnabled(False)
         if self.booting: self.tabs.setCurrentIndex(3)
@@ -851,6 +865,20 @@ class MainWindow(W.QMainWindow):
             W.QMessageBox.information(self,'Rola','Rola wbudowana jest tylko do odczytu. Dodaj rolę niestandardową, aby wybrać własne uprawnienia.')
             return
         self.role_dialog(role,self.role_codes[role['id']])
+
+    def delete_role(self):
+        row=self.roles_table.currentRow()
+        if row<0 or row>=len(self.role_list):
+            W.QMessageBox.information(self,'Rola','Zaznacz rolę na liście.')
+            return
+        role=self.role_list[row]
+        if role['is_builtin']:
+            W.QMessageBox.information(self,'Rola','Nie można usunąć roli wbudowanej.')
+            return
+        answer=W.QMessageBox.question(self,'Usuń rolę',f'Usunąć rolę „{role["name"]}”?')
+        if answer==W.QMessageBox.Yes:
+            db,op=self.db,self.operator
+            self.run(lambda:db.delete_role(op,role['id']),lambda _:self.mutated('Usunięto rolę.'))
 
     def role_dialog(self,role=None,codes=()):
         fields=[('name','Nazwa roli',W.QLineEdit(role['name'] if role else ''))]

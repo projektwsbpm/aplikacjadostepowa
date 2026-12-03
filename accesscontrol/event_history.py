@@ -2,6 +2,7 @@
 import threading
 from datetime import datetime, time, timedelta, timezone
 from PySide6 import QtCore as C, QtWidgets as W
+from .config import resource_path
 from .polish import label, details_text
 
 
@@ -30,6 +31,17 @@ class EventHistoryDialog(W.QDialog):
         row.addWidget(W.QLabel('Od'));row.addWidget(self.start);row.addWidget(W.QLabel('Do'));row.addWidget(self.end)
         self.types=W.QToolButton();self.types.setText('Typy zdarzeń: wszystkie')
         self.types.setPopupMode(W.QToolButton.InstantPopup);self.menu=W.QMenu(self.types);self.types.setMenu(self.menu)
+        tick=resource_path('assets/check.png').as_posix()
+        self.menu.setStyleSheet('''
+            QMenu::item { min-height: 32px; padding: 3px 20px 3px 42px; }
+            QMenu::indicator:non-exclusive {
+                width: 24px; height: 24px; left: 7px; border-radius: 3px;
+                background-color: #182638; border: 2px solid #d4e2f0;
+            }
+            QMenu::indicator:non-exclusive:checked {
+                background-color: #1565a6; border-color: #cdeaff; image: url("%s");
+            }
+        ''' % tick)
         self.type_actions=[];row.addWidget(self.types)
         self.apply=W.QPushButton('Pokaż / odśwież');self.apply.clicked.connect(self.search);row.addWidget(self.apply)
         self.table=W.QTableWidget();self.table.setColumnCount(6)

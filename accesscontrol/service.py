@@ -14,6 +14,7 @@ class AccessService:
         self.db=db
         self.config=config
         self.cameras=[]
+        self.simulate_camera_failure=False
         self.engine=None
         self.antispoof=None
         self.cancel=threading.Event()
@@ -35,6 +36,8 @@ class AccessService:
         for camera in existing.values():
             camera.stop()
         self.cameras=cameras
+        if len(cameras)!=2:
+            self.simulate_camera_failure=False
         self.last_states={}
 
     def stop_cameras(self):
@@ -50,6 +53,9 @@ class AccessService:
         return self.engine.identifier
 
     def snapshots(self,settings):
+        if self.simulate_camera_failure and len(self.cameras)==2:
+            return [dict(device=c.device,state='unavailable',frame=None,error='Symulacja awarii kamery')
+                    for c in self.cameras]
         return [c.snapshot(settings['camera_failure_timeout_seconds']) for c in self.cameras]
 
     def pin_only(self,settings):

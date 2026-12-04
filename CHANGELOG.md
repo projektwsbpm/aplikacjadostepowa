@@ -1,3 +1,12 @@
+## 1.4.13
+
+- Keep up to three distinct neutral templates and two smile templates from early and later moments of the same enrollment.
+
+## 1.4.12
+
+- Guide face enrollment through a neutral scan and a smile prompt, keeping the sharpest usable neutral sample and up to two distinct smile samples.
+- Save or replace the entire enrollment in one transaction. Check all samples for duplicates, and rank distinct accounts during recognition.
+
 ## 1.4.11
 
 - Prevent the live diagnostics console from replaying records already displayed in the SD-to-SQL synchronization block or logged directly. Keep all records in SQL history.

@@ -219,7 +219,7 @@ class AccessService:
             self.db.finish_attempt(self.pending['aid'],Decision('retry',reason))
             self.pending=None
 
-    def enrollment_sample(self,camera_id):
+    def enrollment_sample(self,camera_id,*,analyze=False):
         if self.engine is None:
             raise ValueError('Najpierw wczytaj modele rozpoznawania.')
         snapshot=next((c.snapshot() for c in self.cameras if c.device['id']==camera_id),None)
@@ -233,6 +233,7 @@ class AccessService:
         embedding=None
         boxes=[]
         quality=''
+        sharpness,smile_width=0.0,None
         if frame is None:
             issue=snapshot.get('image_issue')
             if issue in ('dark','dark_pending'):
@@ -253,7 +254,10 @@ class AccessService:
             elif embedding is None:
                 reason='Wykryto twarz, ale nie udało się utworzyć wzorca.'
             else:
-                reason='Wykryto jedną twarz. Kliknij „Dodaj twarz”.'
+                reason='Wykryto jedną twarz. Kliknij „Gotowy do skanowania”.'
+                if analyze and boxes:
+                    from .enrollment_scan import analyze_enrollment_frame
+                    sharpness,smile_width=analyze_enrollment_frame(frame,boxes[0])
         from .polish import label
         age_text=f'{age:.2f} s' if age is not None else 'brak pierwszej klatki'
         diagnostic=f'kamera: {name}; stan: {label(snapshot["state"])}; obraz: {resolution}; wiek: {age_text}; liczba twarzy: {count if count is not None else "brak obrazu"}; {reason}'
@@ -261,7 +265,8 @@ class AccessService:
         if snapshot.get('error'):
             diagnostic+=' Szczegóły kamery: '+label(snapshot['error'])
         return dict(camera_id=camera_id,count=count,embedding=embedding,frame=frame,boxes=boxes,
-                    model=self.engine.identifier,reason=reason,diagnostic=diagnostic,sampled_at=sampled_at)
+                    model=self.engine.identifier,reason=reason,diagnostic=diagnostic,sampled_at=sampled_at,
+                    frame_timestamp=snapshot['timestamp'],sharpness=sharpness,smile_width=smile_width)
 
     def enroll(self,operator,user,camera_id):
         if self.engine is None:

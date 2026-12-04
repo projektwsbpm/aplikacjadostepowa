@@ -23,19 +23,20 @@ def name_key(first, last):
 
 def check_face_conflicts(embedding, templates, threshold, approved=(), *, person_name, rename=False):
     target_name = name_key(*person_name)
-    sample = embedding / np.linalg.norm(embedding)
+    samples = np.atleast_2d(embedding)
+    samples = samples / np.linalg.norm(samples, axis=1, keepdims=True)
     matches = []
     for uid, first, last, blob in templates:
         same_name = target_name == name_key(first, last)
         if rename and not same_name:
             continue
         known = np.frombuffer(blob, dtype='<f4')
-        if known.shape != sample.shape:
+        if known.size != samples.shape[1]:
             continue
         norm = np.linalg.norm(known)
         if not np.isfinite(norm) or norm <= 0:
             raise ValueError('Niepoprawny zapisany wzorzec twarzy.')
-        score = score_percent(float(np.dot(sample, known / norm)))
+        score = score_percent(float(np.max(samples @ (known / norm))))
         if score >= threshold:
             if same_name:
                 raise DuplicatePerson(f'Osoba o tym imieniu, nazwisku i pasującej twarzy już istnieje (ID {uid}).')
@@ -44,4 +45,4 @@ def check_face_conflicts(embedding, templates, threshold, approved=(), *, person
         conflict = FaceConflict(sorted(matches, key=lambda item: -item[2]))
         if conflict.approval != frozenset(approved):
             raise conflict
-    return [uid for uid, name, score, digest in matches]
+    return list(dict.fromkeys(uid for uid, name, score, digest in matches))

@@ -258,6 +258,14 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     dialog.show_sample(service.enrollment_sample(1))
     assert dialog.capture.isEnabled() and not dialog.save.isEnabled()
     dialog.capture_face()
+    assert dialog.scan is not None and not dialog.save.isEnabled()
+    scan=dialog.scan
+    sample=service.enrollment_sample(1)
+    sample.update(frame_timestamp=scan.deadline-1,sharpness=100,smile_width=0)
+    dialog.show_sample(sample)
+    dialog.advance_scan(scan.deadline)
+    assert 'Uśmiechnij się' in dialog.saved.text() and not dialog.save.isEnabled()
+    dialog.advance_scan(scan.deadline)
     assert dialog.save.isEnabled()
     conflict=FaceConflict([(2,'Another Person',90,b'example')])
     parent.db.save_person.side_effect=[DuplicatePerson('Osoba już istnieje'),conflict,conflict,None]
@@ -272,14 +280,14 @@ def test_enrollment_diagnostics_and_save_gate(monkeypatch):
     assert dialog.result()==QDialog.Accepted
     assert not dialog.preview_timer.isActive() and not dialog.timer.isActive()
     assert messages and not any('5937' in m for m in messages)
-    assert np.array_equal(dialog.captured[1],[1,0])
+    assert len(dialog.captured[1])==1 and np.array_equal(dialog.captured[1][0],[1,0])
     dialog.reset_capture()
     assert dialog.captured is None and not dialog.save.isEnabled()
     with pytest.raises(ValueError):
         Database({}).save_person(1,'No','Face',pin='5937')
     for invalid in (None,np.array([float('nan')]),np.array([0,0])):
         with pytest.raises(ValueError):
-            Database.validate_embedding('test',invalid)
+            Database.validate_embeddings('test',invalid)
     dialog.close();parent.close()
     globals()['_qt_app']=app
 

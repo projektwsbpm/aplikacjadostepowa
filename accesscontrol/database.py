@@ -6,7 +6,7 @@ import re
 import numpy as np
 from contextlib import contextmanager
 import pyodbc
-from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path
+from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT
 from .face_conflicts import check_face_conflicts, name_key
 from .rules import HASHER, validate_pin, verify_pin, validate_settings
 
@@ -226,7 +226,7 @@ class Database:
         if not editing:
             if pin is None:
                 raise ValueError('Nowa osoba musi mieć PIN.')
-            embedding=self.validate_embedding(model,embedding)
+            embedding=self.validate_embeddings(model,embedding)
         if pin is not None:
             validate_pin(pin)
         with self.transaction() as cur:
@@ -260,8 +260,7 @@ class Database:
                     self.authorize(cur, operator, 'pins.change')
                 self.set_pin_in_transaction(cur, user, pin)
             if not editing:
-                cur.execute("INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension) VALUES (?,?,?,'float32-le',?)",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
-                self.event(cur,'face_enrolled',{'model':model, 'accepted_face_matches':matches},operator,user)
+                self.write_templates(cur,operator,user,model,embedding,matches)
             self.event(cur, 'person_saved', {'status': status}, operator, user)
         return user
 
@@ -312,16 +311,30 @@ class Database:
             self.event(cur,'person_deleted',{},operator,user)
 
     @staticmethod
-    def validate_embedding(model,embedding):
+    def validate_embeddings(model,embedding):
         if not isinstance(model,str) or not model.strip() or embedding is None:
             raise ValueError('Najpierw dodaj twarz. Osoba nie została zapisana.')
-        embedding=np.asarray(embedding,dtype=np.float32)
-        if embedding.ndim!=1 or not 1<=embedding.size<=4096 or not np.all(np.isfinite(embedding)) or np.linalg.norm(embedding)<=0:
-            raise ValueError('Niepoprawny wzorzec twarzy. Dodaj twarz ponownie.')
-        return embedding
+        try:
+            batch=np.asarray(embedding,dtype=np.float32)
+            if batch.ndim==1:
+                batch=batch[None,:]
+            norms=np.linalg.norm(batch,axis=-1)
+            if (batch.ndim==2 and 1<=batch.shape[0]<=NEUTRAL_TEMPLATE_LIMIT+SMILE_TEMPLATE_LIMIT and 1<=batch.shape[1]<=4096
+                    and np.all(np.isfinite(norms)) and np.all(norms>0)):
+                return batch
+        except (ValueError,TypeError):
+            pass
+        raise ValueError('Niepoprawny wzorzec twarzy. Dodaj twarz ponownie.')
+
+    def write_templates(self,cur,operator,user,model,embeddings,matches):
+        for embedding in embeddings:
+            cur.execute("""INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension)
+                VALUES (?,?,?,'float32-le',?)""",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
+        self.event(cur,'face_enrolled',{'model':model,'template_count':len(embeddings),
+                                        'accepted_face_matches':matches},operator,user)
 
     def enroll(self, operator, user, model, embedding, *, approved=()):
-        embedding=self.validate_embedding(model,embedding)
+        embedding=self.validate_embeddings(model,embedding)
         with self.transaction() as cur:
             self.authorize(cur,operator,'users.edit')
             self.lock(cur,'FaceAccessControl.Credentials')
@@ -330,8 +343,7 @@ class Database:
                 raise ValueError('Person no longer exists.')
             matches = self.check_enrollment(cur, model, embedding, user, approved, person_name)
             cur.execute('DELETE dbo.face_templates WHERE user_id=? AND model_identifier=?',user,model)
-            cur.execute("INSERT dbo.face_templates(user_id,model_identifier,embedding,embedding_format,embedding_dimension) VALUES (?,?,?,'float32-le',?)",user,model,embedding.astype('<f4').tobytes(),int(embedding.size))
-            self.event(cur,'face_enrolled',{'model':model, 'accepted_face_matches':matches},operator,user)
+            self.write_templates(cur,operator,user,model,embedding,matches)
 
     def templates(self, model):
         return self.read('''SELECT f.user_id,f.embedding,f.embedding_dimension,u.status FROM dbo.face_templates f

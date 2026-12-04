@@ -141,6 +141,11 @@ def test_sql_end_to_end(tmp_path):
         with pytest.raises(ValueError):
             db.save_person(admin,'Duplicate','PIN',pin='5937',model='test-model',embedding=template)
         assert len(db.people(admin))==1
+        batch=np.array([[1,0],[.99,.1],[.99,-.1],[.8,.6],[.8,-.6]],dtype=np.float32)
+        db.enroll(admin,person,'test-model',batch)
+        assert len(db.templates('test-model'))==5
+        edge.health()
+        assert len(edge.templates('test-model'))==5
         db.enroll(admin,person,'test-model',template)
         assert len(db.templates('test-model'))==1
         revision,settings=db.settings()

@@ -4,6 +4,7 @@ import time
 import cv2
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from .face_conflicts import FaceConflict
+from .enrollment_scan import EnrollmentScan
 from .polish import error_text
 from .rules import validate_pin
 
@@ -24,6 +25,7 @@ class EnrollmentDialog(W.QDialog):
         self.generation=0
         self.saving=False
         self.captured=None
+        self.scan=None
         self.candidate=None
         self.inflight=False
         self.closed=False
@@ -72,7 +74,7 @@ class EnrollmentDialog(W.QDialog):
         self.status=W.QLabel('Ustaw jedną twarz przed kamerą i spójrz w obiektyw.')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.capture=W.QPushButton('Dodaj twarz')
+        self.capture=W.QPushButton('Gotowy do skanowania')
         self.capture.setEnabled(False)
         self.capture.clicked.connect(self.capture_face)
         layout.addWidget(self.capture)
@@ -80,6 +82,11 @@ class EnrollmentDialog(W.QDialog):
         self.saved.setWordWrap(True)
         self.saved.setTextFormat(C.Qt.PlainText)
         layout.addWidget(self.saved)
+        self.scan_progress=W.QProgressBar()
+        self.scan_progress.setRange(0,0)
+        self.scan_progress.setTextVisible(False)
+        self.scan_progress.hide()
+        layout.addWidget(self.scan_progress)
         self.buttons=W.QDialogButtonBox(W.QDialogButtonBox.Save|W.QDialogButtonBox.Cancel)
         self.save=self.buttons.button(W.QDialogButtonBox.Save)
         self.save.setText('Zapisz osobę' if creating else 'Zapisz twarz')
@@ -106,7 +113,6 @@ class EnrollmentDialog(W.QDialog):
         self.request_sample()
 
     def data_changed(self):
-        self.generation+=1
         self.ready_to_scan=False
         self.reset_capture()
         self.preview.setText('Skanowanie rozpocznie się po sprawdzeniu danych.')
@@ -144,6 +150,10 @@ class EnrollmentDialog(W.QDialog):
         self.parent().run(check,checked,exclusive=False)
 
     def reset_capture(self):
+        self.generation+=1
+        self.scan=None
+        self.scan_progress.hide()
+        self.capture.setText('Gotowy do skanowania')
         self.captured=None
         self.candidate=None
         self.capture.setEnabled(False)
@@ -156,13 +166,15 @@ class EnrollmentDialog(W.QDialog):
     def request_sample(self):
         if self.closed or self.inflight or not self.ready_to_scan or self.saving:
             return
+        self.advance_scan(time.monotonic())
         self.inflight=True
+        analyze=self.scan is not None
         camera_id=self.camera.currentData()
         service=self.service
         generation=self.generation
         def work():
             try:
-                sample=service.enrollment_sample(camera_id)
+                sample=service.enrollment_sample(camera_id,analyze=analyze)
             except Exception as exc:
                 sample=dict(camera_id=camera_id,count=None,frame=None,embedding=None,
                     reason=error_text(exc),diagnostic=error_text(exc),sampled_at=time.monotonic())
@@ -177,9 +189,13 @@ class EnrollmentDialog(W.QDialog):
                 or sample['camera_id']!=self.camera.currentData()):
             return
         self.analysis=sample
-        self.status.setText(sample['reason'])
         self.candidate=sample if sample['count']==1 and sample['embedding'] is not None else None
-        self.capture.setEnabled(self.candidate is not None)
+        if self.scan is not None:
+            self.scan.add(sample)
+            self.status.setText('Utrzymaj twarz w kadrze.' if self.candidate else sample['reason'])
+        else:
+            self.status.setText(sample['reason'])
+            self.capture.setEnabled(self.candidate is not None)
         # Log transitions immediately, unchanged failures at most every five seconds.
         signature=(sample['camera_id'],sample['count'],sample['reason'])
         now=time.monotonic()
@@ -224,7 +240,7 @@ class EnrollmentDialog(W.QDialog):
         self.preview.setPixmap(G.QPixmap.fromImage(image))
 
     def capture_face(self):
-        if not self.ready_to_scan or self.saving:
+        if not self.ready_to_scan or self.saving or self.scan is not None:
             return
         sample=self.candidate
         camera=next((c for c in self.service.cameras if c.device['id']==self.camera.currentData()),None)
@@ -238,10 +254,37 @@ class EnrollmentDialog(W.QDialog):
             self.status.setText('Obraz jest nieaktualny. Zaczekaj na nową klatkę i spróbuj ponownie.')
             self.parent().log('Rejestracja twarzy: odrzucono nieaktualną klatkę.','info')
             return
-        self.captured=(sample['model'],sample['embedding'].copy())
-        self.saved.setText('Skan gotowy. Zapisz, aby sprawdzić wzorzec w bazie.')
+        self.generation+=1
+        self.captured=None
+        self.scan=EnrollmentScan(time.monotonic())
+        self.save.setEnabled(False)
+        self.capture.setEnabled(False)
+        self.saved.setText('Skanowanie… Spójrz prosto w kamerę.')
+        self.scan_progress.show()
+        self.request_sample()
+
+    def advance_scan(self,now):
+        scan=self.scan
+        if scan is None or now<scan.deadline:
+            return
+        if scan.phase=='neutral' and scan.neutral:
+            scan.begin_smile(now)
+            self.saved.setText('😊 Uśmiechnij się i przytrzymaj uśmiech.')
+            return
+        self.scan=None
+        self.scan_progress.hide()
+        if not scan.neutral:
+            self.saved.setText('Brak ostrego ujęcia. Ustaw twarz w kadrze i rozpocznij skanowanie ponownie.')
+            return
+        self.captured=scan.result()
+        self.capture.setText('Skanuj ponownie')
+        count=len(self.captured[1])
+        neutral_count=len(scan.neutral)
+        message=('Twarz zeskanowana. Możesz zapisać formularz. '
+                 f'Wzorce neutralne: {neutral_count}. Wzorce z uśmiechem: {count-neutral_count}.')
+        self.saved.setText(message)
         self.save.setEnabled(True)
-        self.parent().log('Przechwycono twarz do formularza; dane nie są jeszcze zapisane w bazie.','success')
+        self.parent().log(f'Rejestracja twarzy: przygotowano do zapisu {count} wzorców.','success')
 
     def accept(self):
         if self.ready_to_scan and self.captured is not None and not self.saving:
@@ -281,9 +324,11 @@ class EnrollmentDialog(W.QDialog):
         prompt.setWindowTitle('Podobna twarz w bazie')
         prompt.setTextFormat(C.Qt.PlainText)
         prompt.setText('Twarz pasuje do zapisanych osób:')
-        prompt.setInformativeText('\n'.join(f'{name} (ID {uid}) — wynik {score:.1f}/100'
-            for uid,name,score,_ in conflict.matches))
-        consent=W.QCheckBox('Akceptuję podobieństwo i chcę zapisać ten wzorzec.')
+        people={}
+        for uid,name,score,_ in conflict.matches:
+            people.setdefault(uid,f'{name} (ID {uid}) — wynik {score:.1f}/100')
+        prompt.setInformativeText('\n'.join(people.values()))
+        consent=W.QCheckBox('Akceptuję podobieństwo i chcę zapisać twarz.')
         prompt.setCheckBox(consent)
         confirm=prompt.addButton('Zapisz mimo podobieństwa',W.QMessageBox.AcceptRole)
         cancel=prompt.addButton('Wróć do formularza',W.QMessageBox.RejectRole)
@@ -305,6 +350,7 @@ class EnrollmentDialog(W.QDialog):
 
     def stop_preview(self,*_):
         self.closed=True
+        self.scan=None
         self.timer.stop()
         self.preview_timer.stop()
         self.analysis=None

@@ -4,7 +4,7 @@ python -m pip install -r requirements.txt pyinstaller==6.12.0
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 python download_models.py
 if ($LASTEXITCODE -ne 0) { throw 'Model download or verification failed' }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --collect-data cv2 --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessMonitor --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Monitor build failed' }

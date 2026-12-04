@@ -193,7 +193,7 @@ class FaceEngine:
         obs=dict(camera_id=camera_id,face_count=count,result='multiple_faces' if count>1 else 'no_face')
         if embedding is None:
             return obs
-        scores=[]
+        best_by_user={}
         for person in templates:
             known=np.frombuffer(person['embedding'],dtype='<f4')
             if known.size!=embedding.size or not np.all(np.isfinite(known)):
@@ -201,8 +201,10 @@ class FaceEngine:
             norm=np.linalg.norm(known)
             if norm>0:
                 cosine=float(np.dot(embedding,known/norm))
-                scores.append((cosine,person))
-        scores.sort(key=lambda x:x[0],reverse=True)
+                uid=person['user_id']
+                if uid not in best_by_user or cosine>best_by_user[uid][0]:
+                    best_by_user[uid]=(cosine,person)
+        scores=sorted(best_by_user.values(),key=lambda x:x[0],reverse=True)
         obs.update(result='face',user_id=None,score=0.0,box=boxes[0])
         if scores:
             cosine,person=scores[0]

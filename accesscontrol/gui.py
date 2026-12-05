@@ -12,7 +12,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from .checkbox_style import apply_checkbox_style
 from .gui_messages import warning, style_warning
 from . import __version__
-from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory, camera_profile
+from .config import APP_DIR, DEFAULT_DOORBELL_SOUND, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory, camera_profile
 from .database import Database
 from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
@@ -780,7 +780,7 @@ class MainWindow(W.QMainWindow):
         from .sounds import validate_sound,sound_reference,sound_path
         try:
             value=self.doorbell_path.text().strip()
-            reference=sound_reference(value) if value else ''
+            reference=sound_reference(value) if value else DEFAULT_DOORBELL_SOUND
             if reference and sound_path(reference).exists():validate_sound(reference)
             config=dict(self.config,doorbell_sound_path=reference)
             save_config(config)

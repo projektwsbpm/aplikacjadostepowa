@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 APP_DIR = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "FaceAccessControl"
+DEFAULT_DOORBELL_SOUND = "sounds/doorbell.wav"
 NEUTRAL_TEMPLATE_LIMIT = 3
 SMILE_TEMPLATE_LIMIT = 2
 DEFAULT_SETTINGS = {
@@ -46,11 +47,13 @@ def model_directory():
 def load_config():
     path = APP_DIR / "config.json"
     if not path.exists():
-        return {}
+        return {"doorbell_sound_path": DEFAULT_DOORBELL_SOUND}
     config = json.loads(path.read_text(encoding="utf-8"))
     config.pop('detector_path', None)
     config.pop('recognizer_path', None)
     config.pop('audible_sound_path', None)
+    if not config.get("doorbell_sound_path"):
+        config["doorbell_sound_path"] = DEFAULT_DOORBELL_SOUND
     return config
 
 def camera_profile(config, identifier):

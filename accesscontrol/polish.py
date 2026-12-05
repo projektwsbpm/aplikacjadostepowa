@@ -15,11 +15,14 @@ SETTING_LABELS = {
     'access_history_retention_years':'Okres przechowywania historii (lata)',
 }
 PERMISSION_LABELS = {
+    'reception.control':'Recepcja — podgląd, interkom i otwarcie drzwi',
+    'zones.manage':'Tworzenie stref niestandardowych','zone_created':'Utworzono strefę',
     'users.zones':'Przypisywanie użytkowników do stref','controllers.zones':'Zmiana strefy manipulatora',
     'users.view':'Podgląd osób','users.create':'Dodawanie osób',
     'users.edit':'Edycja osób i rejestracja twarzy','users.delete':'Usuwanie osób',
     'pins.change':'Zmiana PIN-u','pins.test':'Sprawdzanie PIN-u',
-    'history.view':'Podgląd historii wejść','diagnostics.view':'Podgląd diagnostyki',
+    'history.view':'Podgląd historii wejść','diagnostics.view':'Podgląd pełnej diagnostyki',
+    'service.mode':'Tryb serwisowy', 'security.alerts':'Podgląd i potwierdzanie alertów ochrony',
     'roles.manage':'Zarządzanie rolami',
     'operators.manage':'Zarządzanie operatorami','settings.manage':'Zarządzanie konfiguracją',
 }
@@ -73,9 +76,12 @@ LABELS = {
     'model_results':'Wyniki modeli','sha256':'Suma kontrolna','threshold':'Próg','samples':'Liczba kolejnych klatek',
 
     **SETTING_LABELS, **PERMISSION_LABELS,
-    'Administrator':'Administrator','Reception':'Recepcja','Service':'Serwis','Viewer':'Obserwator',
+    'Administrator':'Administrator','Reception':'Recepcja','Service':'Serwis','Security':'Ochrona','Viewer':'Obserwator',
     'id':'ID','first_name':'Imię','last_name':'Nazwisko','status':'Status','started_at':'Data rozpoczęcia',
     'method':'Metoda','decision':'Decyzja','reason_code':'Powód','reason':'Powód',
+    'reception_security_called':'Recepcja wezwała ochronę',
+    'reception_bell':'Dzwonek do recepcji', 'reception_intercom':'Interkom recepcji',
+    'reception_door_opened':'Recepcja otworzyła drzwi (symulacja)',
     'active':'Aktywna','blocked':'Zablokowana','deleted':'Usunięta','face':'Twarz','pin':'PIN','face_pin':'Twarz i PIN',
     'granted':'Zatwierdzono','denied':'Odmowa','pending':'Oczekiwanie','retry':'Ponowna próba','error':'Błąd','interrupted':'Przerwano',
     'camera_unavailable':'Kamera niedostępna','camera_image_blocked':'Nie wykryto twarzy, sprawdź czy kamera jest włączona',
@@ -90,6 +96,10 @@ LABELS = {
     'cancelled':'Anulowano','application_closed':'Zamknięto aplikację','cameras_recovered':'Kamery odzyskały obraz',
     'login_start_spam':'Wielokrotne uruchamianie logowania',
     'presses':'Liczba naciśnięć','window_seconds':'Okno czasowe (s)','quiet_seconds':'Cisza do ponownego uzbrojenia (s)',
+    'service_scan_failed':'Skan serwisowy wykrył problem','service_scan_passed':'Test zakończony poprawnie',
+    'service_models_unavailable':'Nie można wczytać modeli rozpoznawania',
+    'service_camera_not_configured':'Kamera nie jest skonfigurowana',
+    'service_log_unavailable':'Brak zapisu diagnostyki',
     'scan_failed':'Błąd skanowania','low_match_score':'Niski wynik dopasowania',
     'service':'Serwis','administrator':'Administrator','client':'Klient','security':'Ochrona','simulated':'symulacja',
     'schema_initialized':'Zainicjalizowano schemat bazy','settings_changed':'Zmieniono ustawienia',
@@ -150,8 +160,8 @@ def details_text(value):
     if isinstance(value,dict):
         if {'controller_name','previous_zone_id','zone_id','operator_name','operator_login'} <= value.keys():
             from .zones import zone_title
-            return (f"Manipulator {value['controller_name']} przypisano do strefy {zone_title(value['zone_id'])}. "
-                    f"Poprzednia strefa: {zone_title(value['previous_zone_id'])}. "
+            return (f"Manipulator {value['controller_name']} przypisano do strefy {zone_title(value['zone_id'],{value['zone_id']:value['zone_name']} if value.get('zone_name') else None)}. "
+                    f"Poprzednia strefa: {zone_title(value['previous_zone_id'],{value['previous_zone_id']:value['previous_zone_name']} if value.get('previous_zone_name') else None)}. "
                     f"Zmiany dokonał: {value['operator_name']} ({value['operator_login']}).")
         return '; '.join(f'{label(k)}: {details_text(v)}' for k,v in value.items())
     if isinstance(value,list):

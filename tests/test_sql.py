@@ -75,6 +75,16 @@ def test_sql_end_to_end(tmp_path):
         edge=ResilientDatabase(db,dict(db.config,controller_id=controller_id),card=card)
         db.heartbeat(controller_id,'Test controller')
         db.save_controller_zone(admin,controller_id,1)
+        custom=db.create_zone(admin,'Magazyn testowy')
+        assert custom>3 and any(z['id']==custom for z in db.zones())
+        with pytest.raises(ValueError):db.create_zone(admin,'  magazyn testowy  ')
+        second=str(uuid.uuid4());db.heartbeat(second,'Second controller')
+        with pytest.raises(ValueError,match='już przypisana'):db.save_controller_zone(admin,second,1)
+        db.save_controller_zone(admin,second,custom)
+        db.save_user_zones(admin,person,[1,custom])
+        assert next(c for c in db.controllers(admin) if str(c['controller_id']).lower()==second)['zone_id']==custom
+        db.save_controller_zone(admin,second,None)
+        assert next(c for c in db.controllers(admin) if str(c['controller_id']).lower()==second)['zone_id'] is None
         edge.health()
         edge.set_flags({'simulate_db_failure':True})
         entry=edge.start_attempt('face',1)
@@ -180,6 +190,28 @@ def test_sql_end_to_end(tmp_path):
         assert not db.people(admin)
         assert not db.templates('test-model')
         assert len(db.history(admin))==5
+        service=next(o['id'] for o in db.operators() if o['login']=='service')
+        security=next(o['id'] for o in db.operators() if o['login']=='security')
+        assert db.permissions(service)=={'service.mode'}
+        assert db.permissions(security)=={'history.view','security.alerts'}
+        with pytest.raises(PermissionError):
+            db.history(service)
+        with pytest.raises(PermissionError):
+            db.events(security)
+        with pytest.raises(PermissionError):
+            db.security_alerts(service)
+        assert any(row['zone_id'] is not None for row in db.history(security))
+        edge.record_event('service_scan_failed',{'camera':'Camera A','user_id':42})
+        logs=db.events(service)
+        assert all(row['subject_user_id'] is None for row in logs)
+        assert not any(row['event_type'].startswith('access_') for row in logs)
+        assert 'user_id' not in next(row['details_json'] for row in logs if row['event_type']=='service_scan_failed')
+        alerts=db.security_alerts(security)
+        alert=next(row for row in alerts if row['event_type']=='login_start_spam')
+        db.acknowledge_security_alert(security,alert['id'])
+        db.acknowledge_security_alert(security,alert['id'])
+        confirmed=next(row for row in db.security_alerts(security) if row['id']==alert['id'])
+        assert confirmed['acknowledged_at'] and confirmed['acknowledged_by']=='Ochrona'
         db.expire_stale_attempts()
         assert db.apply_retention(admin)==0
         old_attempt=db.start_attempt('pin',revision)
@@ -191,6 +223,46 @@ def test_sql_end_to_end(tmp_path):
         assert db.read('SELECT first_name FROM dbo.users WHERE id=?',person)[0]['first_name']=='Deleted'
     finally:
         # This test creates only the uniquely named disposable database above.
+        with db.connect(master=True,autocommit=True) as connection:
+            connection.execute('ALTER DATABASE ['+name+'] SET SINGLE_USER WITH ROLLBACK IMMEDIATE')
+            connection.execute('DROP DATABASE ['+name+']')
+
+
+def test_gateway_registers_distinct_unassigned_terminals(tmp_path, monkeypatch):
+    server=os.getenv('FAC_TEST_SQL_SERVER')
+    if not server:
+        pytest.skip('Set FAC_TEST_SQL_SERVER to test gateway registration against SQL Server.')
+    from functools import partial
+    from cryptography.fernet import Fernet
+    from types import SimpleNamespace
+    from accesscontrol.sd_card import VirtualSD
+    from accesscontrol.service import AccessService
+    from accesscontrol.terminal_gateway import sql_factory
+    name='FAC_Gateway_'+uuid.uuid4().hex[:12]
+    db=Database(dict(server=server,database=name,username=os.getenv('FAC_TEST_SQL_USER','sa'),
+        integrated=False,trust_certificate=True),os.environ['FAC_TEST_SQL_PASSWORD'])
+    def fake_models(service):
+        service.engine=SimpleNamespace(identifier='test-model')
+        service.antispoof=object()
+    monkeypatch.setattr(AccessService,'load_models',fake_models)
+    monkeypatch.setattr('accesscontrol.sd_card.VirtualSD',partial(VirtualSD,key=Fernet.generate_key()))
+    try:
+        db.initialize(create_database=True)
+        admin=db.operators()[0]['id']
+        factory=sql_factory(db.config,db.password,tmp_path)
+        aid,bid=str(uuid.uuid4()),str(uuid.uuid4())
+        first=factory(aid,'Laptop A',1)
+        second=factory(bid,'Laptop B',2)
+        assert len({c.device['id'] for c in first.cameras+second.cameras})==3
+        assert first.db.card.root!=second.db.card.root
+        assert first.db._controller_zone(first.db.cache) is None
+        assert second.db._controller_zone(second.db.cache) is None
+        db.save_controller_zone(admin,aid,2)
+        first.db.refresh_source(force=True)
+        second.db.refresh_source(force=True)
+        assert first.db._controller_zone(first.db.cache)==2
+        assert second.db._controller_zone(second.db.cache) is None
+    finally:
         with db.connect(master=True,autocommit=True) as connection:
             connection.execute('ALTER DATABASE ['+name+'] SET SINGLE_USER WITH ROLLBACK IMMEDIATE')
             connection.execute('DROP DATABASE ['+name+']')

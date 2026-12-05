@@ -7,6 +7,7 @@ from .face_conflicts import FaceConflict
 from .enrollment_scan import EnrollmentScan
 from .polish import error_text
 from .rules import validate_pin
+from .gui_messages import set_message, style_warning
 
 
 class PreviewBus(C.QObject):
@@ -47,12 +48,17 @@ class EnrollmentDialog(W.QDialog):
             form.addRow('Imię',self.first)
             form.addRow('Nazwisko',self.last)
             form.addRow('Unikalny PIN (4–8 cyfr)',self.pin)
+            self.person_status=W.QComboBox()
+            for title,value in [('Aktywna','active'),('Zablokowana','blocked')]:
+                self.person_status.addItem(title,value)
+            form.addRow('Status',self.person_status)
             self.verify=W.QPushButton('Sprawdź dane i włącz skanowanie')
             form.addRow(self.verify)
             self.verify.clicked.connect(self.check_data)
             from .zones import ZONES,zone_title
-            for zone in ZONES:
-                field=W.QCheckBox(zone_title(zone))
+            zones=getattr(parent,'zones',ZONES)
+            for zone in zones:
+                field=W.QCheckBox(zone_title(zone,zones))
                 field.setChecked(zone==1 and 'users.zones' in getattr(parent,'permissions',set()))
                 field.setEnabled('users.zones' in getattr(parent,'permissions',set()))
                 self.zone_fields[zone]=field
@@ -116,22 +122,22 @@ class EnrollmentDialog(W.QDialog):
         self.ready_to_scan=False
         self.reset_capture()
         self.preview.setText('Skanowanie rozpocznie się po sprawdzeniu danych.')
-        self.status.setText('Wpisz imię, nazwisko i PIN, a następnie sprawdź dane.')
+        set_message(self.status,'Wpisz imię, nazwisko i PIN, a następnie sprawdź dane.')
         self.verify.setEnabled(bool(self.first.text().strip() and self.last.text().strip() and self.pin.text()))
 
     def check_data(self):
         if not self.first.text().strip() or not self.last.text().strip():
-            self.status.setText('Podaj imię i nazwisko.')
+            set_message(self.status,'Podaj imię i nazwisko.',error=True)
             return
         pin=self.pin.text()
         try:
             validate_pin(pin)
         except ValueError as exc:
-            self.status.setText(error_text(exc))
+            set_message(self.status,error_text(exc),error=True)
             return
         revision=self.generation
         self.verify.setEnabled(False)
-        self.status.setText('Sprawdzanie dostępności PIN-u…')
+        set_message(self.status,'Sprawdzanie dostępności PIN-u…')
         def check():
             try:
                 self.db.check_registration_pin(self.operator,pin)
@@ -141,11 +147,11 @@ class EnrollmentDialog(W.QDialog):
             if self.closed or revision!=self.generation:
                 return
             if message:
-                self.status.setText(message)
+                set_message(self.status,message,error=True)
                 self.verify.setEnabled(True)
                 return
             self.ready_to_scan=True
-            self.status.setText('Dane sprawdzone. Ustaw jedną twarz przed kamerą.')
+            set_message(self.status,'Dane sprawdzone. Ustaw jedną twarz przed kamerą.')
             self.request_sample()
         self.parent().run(check,checked,exclusive=False)
 
@@ -158,7 +164,7 @@ class EnrollmentDialog(W.QDialog):
         self.candidate=None
         self.capture.setEnabled(False)
         self.save.setEnabled(False)
-        self.saved.setText('Twarz nie została jeszcze dodana.')
+        set_message(self.saved,'Twarz nie została jeszcze dodana.')
         self.analysis=None
         self.last_preview_timestamp=None
         self.preview.clear()
@@ -192,9 +198,9 @@ class EnrollmentDialog(W.QDialog):
         self.candidate=sample if sample['count']==1 and sample['embedding'] is not None else None
         if self.scan is not None:
             self.scan.add(sample)
-            self.status.setText('Utrzymaj twarz w kadrze.' if self.candidate else sample['reason'])
+            set_message(self.status,'Utrzymaj twarz w kadrze.' if self.candidate else sample['reason'],error=self.candidate is None)
         else:
-            self.status.setText(sample['reason'])
+            set_message(self.status,sample['reason'],error=self.candidate is None)
             self.capture.setEnabled(self.candidate is not None)
         # Log transitions immediately, unchanged failures at most every five seconds.
         signature=(sample['camera_id'],sample['count'],sample['reason'])
@@ -247,11 +253,11 @@ class EnrollmentDialog(W.QDialog):
         if camera is None or camera.snapshot()['frame'] is None:
             self.candidate=None
             self.capture.setEnabled(False)
-            self.status.setText('Brak poprawnego obrazu z kamery. Odsłoń kamerę lub sprawdź połączenie.')
+            set_message(self.status,'Brak poprawnego obrazu z kamery. Odsłoń kamerę lub sprawdź połączenie.',error=True)
             return
         if not sample or time.monotonic()-sample['sampled_at']>1:
             self.capture.setEnabled(False)
-            self.status.setText('Obraz jest nieaktualny. Zaczekaj na nową klatkę i spróbuj ponownie.')
+            set_message(self.status,'Obraz jest nieaktualny. Zaczekaj na nową klatkę i spróbuj ponownie.',error=True)
             self.parent().log('Rejestracja twarzy: odrzucono nieaktualną klatkę.','info')
             return
         self.generation+=1
@@ -259,7 +265,7 @@ class EnrollmentDialog(W.QDialog):
         self.scan=EnrollmentScan(time.monotonic())
         self.save.setEnabled(False)
         self.capture.setEnabled(False)
-        self.saved.setText('Skanowanie… Spójrz prosto w kamerę.')
+        set_message(self.saved,'Skanowanie… Spójrz prosto w kamerę.')
         self.scan_progress.show()
         self.request_sample()
 
@@ -269,12 +275,12 @@ class EnrollmentDialog(W.QDialog):
             return
         if scan.phase=='neutral' and scan.neutral:
             scan.begin_smile(now)
-            self.saved.setText('😊 Uśmiechnij się i przytrzymaj uśmiech.')
+            set_message(self.saved,'😊 Uśmiechnij się i przytrzymaj uśmiech.')
             return
         self.scan=None
         self.scan_progress.hide()
         if not scan.neutral:
-            self.saved.setText('Brak ostrego ujęcia. Ustaw twarz w kadrze i rozpocznij skanowanie ponownie.')
+            set_message(self.saved,'Brak ostrego ujęcia. Ustaw twarz w kadrze i rozpocznij skanowanie ponownie.',error=True)
             return
         self.captured=scan.result()
         self.capture.setText('Skanuj ponownie')
@@ -282,7 +288,7 @@ class EnrollmentDialog(W.QDialog):
         neutral_count=len(scan.neutral)
         message=('Twarz zeskanowana. Możesz zapisać formularz. '
                  f'Wzorce neutralne: {neutral_count}. Wzorce z uśmiechem: {count-neutral_count}.')
-        self.saved.setText(message)
+        set_message(self.saved,message)
         self.save.setEnabled(True)
         self.parent().log(f'Rejestracja twarzy: przygotowano do zapisu {count} wzorców.','success')
 
@@ -293,7 +299,8 @@ class EnrollmentDialog(W.QDialog):
     def save_capture(self,approved=()):
         self.saving=True
         self.setEnabled(False)
-        self.saved.setText('Sprawdzanie i zapisywanie wzorca…')
+        set_message(self.saved,'Sprawdzanie i zapisywanie wzorca…')
+        status=self.person_status.currentData() if self.creating else None
         model,embedding=self.captured
         first,last,pin=self.first.text().strip(),self.last.text().strip(),self.pin.text()
         zones=([z for z,field in self.zone_fields.items() if field.isChecked()]
@@ -302,7 +309,7 @@ class EnrollmentDialog(W.QDialog):
             try:
                 if self.creating:
                     self.db.save_person(self.operator,first,last,pin=pin,model=model,
-                                        embedding=embedding,zones=zones,approved=approved)
+                                        embedding=embedding,zones=zones,approved=approved,status=status)
                 else:
                     self.db.enroll(self.operator,self.person['id'],model,embedding,approved=approved)
             except Exception as exc:
@@ -313,7 +320,7 @@ class EnrollmentDialog(W.QDialog):
             if error is None:
                 super(EnrollmentDialog,self).accept()
                 return
-            self.saved.setText(error_text(error))
+            set_message(self.saved,error_text(error),error=True)
             if isinstance(error,FaceConflict):
                 if self.confirm_conflict(error):
                     self.save_capture(error.approval)
@@ -322,6 +329,8 @@ class EnrollmentDialog(W.QDialog):
     def confirm_conflict(self,conflict):
         prompt=W.QMessageBox(self)
         prompt.setWindowTitle('Podobna twarz w bazie')
+        prompt.setIcon(W.QMessageBox.Warning)
+        style_warning(prompt)
         prompt.setTextFormat(C.Qt.PlainText)
         prompt.setText('Twarz pasuje do zapisanych osób:')
         people={}

@@ -7,6 +7,7 @@ import numpy as np
 from contextlib import contextmanager
 import pyodbc
 from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT
+from .demo_roles import SERVICE_EVENTS, SECURITY_ALERTS
 from .face_conflicts import check_face_conflicts, name_key
 from .rules import HASHER, validate_pin, verify_pin, validate_settings
 
@@ -115,7 +116,7 @@ class Database:
             for code, description in PERMISSIONS.items():
                 cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)', code, code, description)
             builtin = {'Administrator': list(PERMISSIONS), 'Reception': ['users.view','history.view'],
-                       'Service': ['diagnostics.view'], 'Viewer': ['history.view']}
+                       'Service': ['service.mode'], 'Viewer': ['history.view']}
             for name, codes in builtin.items():
                 role = cur.execute('SELECT id FROM dbo.roles WHERE name=?', name).fetchval()
                 if role is None:
@@ -125,6 +126,7 @@ class Database:
             if not cur.execute('SELECT COUNT(*) FROM dbo.operators').fetchval():
                 for login, role_name in [('admin','Administrator'),('reception','Reception'),('service','Service'),('viewer','Viewer')]:
                     cur.execute('INSERT dbo.operators(login,display_name,role_id) SELECT ?,?,id FROM dbo.roles WHERE name=?',login,role_name,role_name)
+            self.seed_demo_roles(cur)
             if not cur.execute('SELECT COUNT(*) FROM dbo.settings_revisions').fetchval():
                 self.write_settings(cur, DEFAULT_SETTINGS, None)
             self.event(cur, 'schema_initialized', {'version': 1}, operator=operator)
@@ -168,26 +170,98 @@ class Database:
 
     @staticmethod
     def seed_zone_permissions(cur):
-        for code in ('users.zones','controllers.zones'):
+        cur.execute(resource_path('sql/008_custom_zones.sql').read_text(encoding='utf-8'))
+        for code in ('users.zones','controllers.zones','zones.manage'):
             cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)',code,code,PERMISSIONS[code])
             cur.execute("INSERT dbo.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM dbo.roles r CROSS JOIN dbo.permissions p WHERE r.is_builtin=1 AND r.name='Administrator' AND p.code=? AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions rp WHERE rp.role_id=r.id AND rp.permission_id=p.id)",code)
+
+    @staticmethod
+    def seed_demo_roles(cur):
+        cur.execute(resource_path('sql/004_demo_roles.sql').read_text(encoding='utf-8'))
+        cur.execute(resource_path('sql/007_remove_non_grata.sql').read_text(encoding='utf-8'))
+        for code in ('history.view','service.mode','security.alerts','reception.control'):
+            cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)',
+                        code,code,PERMISSIONS[code])
+        cur.execute("""INSERT dbo.role_permissions(role_id,permission_id)
+            SELECT r.id,p.id FROM dbo.roles r CROSS JOIN dbo.permissions p
+            WHERE r.is_builtin=1 AND r.name='Administrator' AND p.code IN ('service.mode','security.alerts','reception.control')
+            AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions WHERE role_id=r.id AND permission_id=p.id)""")
+        cur.execute("""INSERT dbo.role_permissions(role_id,permission_id)
+            SELECT r.id,p.id FROM dbo.roles r CROSS JOIN dbo.permissions p
+            WHERE r.is_builtin=1 AND r.name='Reception' AND p.code='reception.control'
+            AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions WHERE role_id=r.id AND permission_id=p.id)""")
+        for name,login,title,codes in (
+                ('Service','service','Serwis',('service.mode',)),
+                ('Security','security','Ochrona',('history.view','security.alerts'))):
+            role=cur.execute('SELECT id,is_builtin FROM dbo.roles WHERE name=?',name).fetchone()
+            if role is None:
+                role_id=cur.execute('INSERT dbo.roles(name,is_builtin) OUTPUT INSERTED.id VALUES (?,1)',name).fetchval()
+            elif role[1]:
+                role_id=role[0]
+            else:
+                suffix=1
+                while role and not role[1]:
+                    role=cur.execute('SELECT id,is_builtin FROM dbo.roles WHERE name=?',f'{name} (Demo {suffix})').fetchone()
+                    suffix+=1
+                role_id=role[0] if role else cur.execute(
+                    'INSERT dbo.roles(name,is_builtin) OUTPUT INSERTED.id VALUES (?,1)',f'{name} (Demo {suffix-1})').fetchval()
+            marks=','.join('?' for _ in codes)
+            cur.execute(f'DELETE dbo.role_permissions WHERE role_id=? AND permission_id NOT IN (SELECT id FROM dbo.permissions WHERE code IN ({marks}))',
+                        role_id,*codes)
+            for code in codes:
+                cur.execute("""INSERT dbo.role_permissions(role_id,permission_id) SELECT ?,p.id FROM dbo.permissions p
+                    WHERE p.code=? AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions WHERE role_id=? AND permission_id=p.id)""",
+                    role_id,code,role_id)
+            if not cur.execute('SELECT 1 FROM dbo.operators WHERE role_id=? AND is_active=1',role_id).fetchone():
+                candidate=login
+                suffix=1
+                while cur.execute('SELECT 1 FROM dbo.operators WHERE login=?',candidate).fetchone():
+                    suffix+=1
+                    candidate=f'{login}-{suffix}'
+                cur.execute('INSERT dbo.operators(login,display_name,role_id) VALUES (?,?,?)',candidate,title,role_id)
+
+    def zones(self):
+        return self.read('SELECT id,name FROM dbo.access_zones ORDER BY id')
+
+    def create_zone(self,operator,name):
+        from .zones import validate_zone_name
+        name=validate_zone_name(name)
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'zones.manage')
+            self.lock(cur,'FaceAccessControl.Credentials')
+            existing=rows(cur.execute('SELECT id,name FROM dbo.access_zones'))
+            if any(row['name'].strip().casefold()==name.casefold() for row in existing):
+                raise ValueError('Strefa o takiej nazwie już istnieje.')
+            zone_id=max((row['id'] for row in existing),default=3)+1
+            cur.execute('INSERT dbo.access_zones(id,name) VALUES (?,?)',zone_id,name)
+            self.event(cur,'zone_created',{'zone_id':zone_id,'name':name},operator)
+            return zone_id
 
     def controllers(self, operator):
         with self.transaction() as cur:
             self.authorize(cur,operator,'controllers.zones')
-            return rows(cur.execute('SELECT c.controller_id,c.name,COALESCE(z.zone_id,1) AS zone_id FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id ORDER BY c.name'))
+            return rows(cur.execute('SELECT c.controller_id,c.name,z.zone_id AS zone_id FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id ORDER BY c.name'))
 
     def save_controller_zone(self, operator, controller_id, zone_id):
         with self.transaction() as cur:
             self.authorize(cur,operator,'controllers.zones')
             self.lock(cur,'FaceAccessControl.Credentials')
-            controller=cur.execute('SELECT c.name,COALESCE(z.zone_id,1) FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id WHERE c.controller_id=?',controller_id).fetchone()
-            if zone_id not in (1,2,3) or not controller:
+            controller=cur.execute('SELECT c.name,z.zone_id FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id WHERE c.controller_id=?',controller_id).fetchone()
+            if not controller or (zone_id is not None and not cur.execute('SELECT 1 FROM dbo.access_zones WHERE id=?',zone_id).fetchone()):
                 raise ValueError('Wybierz zarejestrowany manipulator i strefę.')
-            cur.execute('UPDATE dbo.controller_zones SET zone_id=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_zones VALUES (?,?)',zone_id,controller_id,controller_id,zone_id)
+            if zone_id==1:
+                other=cur.execute('SELECT controller_id FROM dbo.controller_zones WHERE zone_id=1 AND controller_id<>?',controller_id).fetchone()
+                if other:
+                    raise ValueError('Strefa 1 — Recepcja jest już przypisana do innego manipulatora. Najpierw zmień jego strefę lub usuń przypisanie.')
+            if zone_id is None:
+                cur.execute('DELETE dbo.controller_zones WHERE controller_id=?',controller_id)
+            else:
+                cur.execute('UPDATE dbo.controller_zones SET zone_id=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_zones VALUES (?,?)',zone_id,controller_id,controller_id,zone_id)
             actor=cur.execute('SELECT display_name,login FROM dbo.operators WHERE id=?',operator).fetchone()
             self.event(cur,'controller_zone_changed',{'controller_id':str(controller_id),
-                'controller_name':controller[0],'previous_zone_id':int(controller[1]),'zone_id':zone_id,
+                'controller_name':controller[0],'previous_zone_id':controller[1],'zone_id':zone_id,
+                'zone_name':cur.execute('SELECT name FROM dbo.access_zones WHERE id=?',zone_id).fetchval() if zone_id else None,
+                'previous_zone_name':cur.execute('SELECT name FROM dbo.access_zones WHERE id=?',controller[1]).fetchval() if controller[1] else None,
                 'operator_name':actor[0],'operator_login':actor[1]},operator)
 
     def save_user_zones(self, operator, user, zones):
@@ -200,7 +274,8 @@ class Database:
 
     def write_user_zones(self,cur,operator,user,zones):
         zones=sorted(set(zones))
-        if any(z not in (1,2,3) for z in zones):raise ValueError('Nieprawidłowa strefa.')
+        known={row[0] for row in cur.execute('SELECT id FROM dbo.access_zones')}
+        if any(z not in known for z in zones):raise ValueError('Nieprawidłowa strefa.')
         cur.execute('DELETE dbo.user_zones WHERE user_id=?',user)
         for z in zones:cur.execute('INSERT dbo.user_zones VALUES (?,?)',user,z)
         self.event(cur,'user_zones_changed',{'zone_ids':zones},operator,user)
@@ -429,31 +504,82 @@ class Database:
     def history(self, operator):
         with self.transaction() as cur:
             self.authorize(cur,operator,'history.view')
-            return rows(cur.execute('''SELECT TOP(500) a.id,a.started_at,u.first_name,u.last_name,a.method,a.decision,a.reason_code
+            return rows(cur.execute('''SELECT TOP(500) a.id,a.started_at,u.first_name,u.last_name,a.method,a.decision,a.reason_code,a.zone_id
                 FROM dbo.access_attempts a LEFT JOIN dbo.users u ON u.id=a.user_id ORDER BY a.id DESC'''))
+
+    def diagnostic_scope(self, cur, operator):
+        try:
+            self.authorize(cur,operator,'diagnostics.view')
+        except PermissionError:
+            self.authorize(cur,operator,'service.mode')
+            return SERVICE_EVENTS
+        return None
 
     def event_types(self, operator):
         with self.transaction() as cur:
-            self.authorize(cur,operator,'diagnostics.view')
-            return [r[0] for r in cur.execute('SELECT DISTINCT event_type FROM dbo.system_events ORDER BY event_type').fetchall()]
+            scope=self.diagnostic_scope(cur,operator)
+            query='SELECT DISTINCT event_type FROM dbo.system_events'
+            if scope is not None:
+                query+=' WHERE event_type IN ('+','.join('?' for _ in scope)+')'
+            return [r[0] for r in cur.execute(query+' ORDER BY event_type',*(scope or ())).fetchall()]
 
     def events(self, operator, since=None, until=None, event_types=None, offset=0, limit=500):
-        clauses=[];params=[]
-        if since is not None:
-            clauses.append('e.created_at>=?');params.append(since)
-        if until is not None:
-            clauses.append('e.created_at<?');params.append(until)
-        if event_types is not None:
-            if not event_types: return []
-            clauses.append('e.event_type IN ('+','.join('?' for _ in event_types)+')');params.extend(event_types)
-        where=' WHERE '+' AND '.join(clauses) if clauses else ''
         with self.transaction() as cur:
-            self.authorize(cur,operator,'diagnostics.view')
-            return rows(cur.execute('''SELECT e.id,e.created_at,e.event_type,e.severity,e.subject_user_id,e.details_json,
+            scope=self.diagnostic_scope(cur,operator)
+            if scope is not None:
+                event_types=scope if event_types is None else [kind for kind in event_types if kind in scope]
+            clauses=[];params=[]
+            if since is not None:
+                clauses.append('e.created_at>=?');params.append(since)
+            if until is not None:
+                clauses.append('e.created_at<?');params.append(until)
+            if event_types is not None:
+                if not event_types: return []
+                clauses.append('e.event_type IN ('+','.join('?' for _ in event_types)+')');params.extend(event_types)
+            where=' WHERE '+' AND '.join(clauses) if clauses else ''
+            subject='NULL AS subject_user_id' if scope is not None else 'e.subject_user_id'
+            result=rows(cur.execute(f'''SELECT e.id,e.created_at,e.event_type,e.severity,{subject},e.details_json,
                 n.recipient_type,n.status AS notification_status FROM dbo.system_events e
                 LEFT JOIN dbo.notifications n ON n.event_id=e.id'''+where+
                 ' ORDER BY e.created_at DESC,e.id DESC,n.id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY',
                 *params,max(0,int(offset)),min(1000,max(1,int(limit)))))
+
+            if scope is not None:
+                for record in result:
+                    details=json.loads(record['details_json'] or '{}')
+                    record['details_json']=json.dumps({key:details[key] for key in
+                        ('camera','detail','reason','simulation','observed_at') if isinstance(details,dict)
+                        and key in details and type(details[key]) in (str,bool)},ensure_ascii=False)
+            return result
+
+    def security_alerts(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'security.alerts')
+            marks=','.join('?' for _ in SECURITY_ALERTS)
+            return rows(cur.execute(f"""SELECT TOP (500) e.id,e.created_at,e.event_type,
+                COALESCE(a.zone_id,TRY_CONVERT(int,JSON_VALUE(e.details_json,'$.zone_id'))) AS zone_id,
+                COALESCE(c.name,JSON_VALUE(e.details_json,'$.controller_name')) AS controller_name,
+                ack.acknowledged_at,o.display_name AS acknowledged_by
+                FROM dbo.system_events e
+                LEFT JOIN dbo.access_attempts a ON a.id=e.access_attempt_id
+                LEFT JOIN dbo.controller_heartbeats c ON c.controller_id=a.controller_id
+                LEFT JOIN dbo.security_alert_acknowledgements ack ON ack.event_id=e.id
+                LEFT JOIN dbo.operators o ON o.id=ack.operator_id
+                WHERE e.event_type IN ({marks}) AND EXISTS (SELECT 1 FROM dbo.notifications n
+                    WHERE n.event_id=e.id AND n.recipient_type='security')
+                ORDER BY e.created_at DESC,e.id DESC""",*SECURITY_ALERTS))
+
+    def acknowledge_security_alert(self, operator, event_id):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'security.alerts')
+            self.lock(cur,'FaceAccessControl.SecurityAlerts')
+            marks=','.join('?' for _ in SECURITY_ALERTS)
+            if not cur.execute(f"""SELECT 1 FROM dbo.system_events e WHERE e.id=? AND e.event_type IN ({marks})
+                AND EXISTS (SELECT 1 FROM dbo.notifications n WHERE n.event_id=e.id AND n.recipient_type='security')""",
+                               event_id,*SECURITY_ALERTS).fetchone():
+                raise ValueError('Nie znaleziono alertu ochrony.')
+            cur.execute("""IF NOT EXISTS(SELECT 1 FROM dbo.security_alert_acknowledgements WHERE event_id=?)
+                INSERT dbo.security_alert_acknowledgements(event_id,operator_id) VALUES (?,?)""",event_id,event_id,operator)
 
     def start_attempt(self, method, revision):
         with self.transaction() as cur:
@@ -589,6 +715,7 @@ class Database:
             cur.execute(resource_path('sql/002_edge.sql').read_text(encoding='utf-8'))
             cur.execute(resource_path('sql/003_zones.sql').read_text(encoding='utf-8'))
             self.seed_zone_permissions(cur)
+            self.seed_demo_roles(cur)
 
     def offline_snapshot(self):
         with self.transaction() as cur:
@@ -602,6 +729,7 @@ class Database:
             current_settings={**DEFAULT_SETTINGS,**json.loads(settings[1])}
             return dict(revision=settings[0],settings=current_settings,
                 users=rows(cur.execute("SELECT u.id,u.first_name,u.last_name,u.status,c.pin_verifier FROM dbo.users u LEFT JOIN dbo.user_credentials c ON c.user_id=u.id WHERE u.status<>'deleted'")),
+                zones=rows(cur.execute('SELECT id,name FROM dbo.access_zones ORDER BY id')),
                 user_zones=rows(cur.execute('SELECT user_id,zone_id FROM dbo.user_zones')),
                 controller_zones=rows(cur.execute('SELECT CONVERT(varchar(36),controller_id) AS controller_id,zone_id FROM dbo.controller_zones')),
                 templates=templates,
@@ -648,21 +776,22 @@ class Database:
                     if not encoded or not verify_pin(encoded,pin):
                         outcome,reason='denied','invalid_pin'
             zone_rejected=False
+            zone=record.get('zone_id')
             if validate_current and uid is not None and outcome in ('granted','pending'):
-                zone=cur.execute('SELECT zone_id FROM dbo.controller_zones WHERE controller_id=?',record.get('controller_id')).fetchval() or 1
+                zone=cur.execute('SELECT zone_id FROM dbo.controller_zones WHERE controller_id=?',record.get('controller_id')).fetchval()
                 if not cur.execute('SELECT 1 FROM dbo.user_zones WHERE user_id=? AND zone_id=?',uid,zone).fetchone():
-                    outcome,reason='denied','zone_denied'
+                    outcome,reason='denied','zone_denied' if zone is not None else 'controller_zone_unknown'
                     zone_rejected=True
             if outcome!='pending' and not record.get('finished_at'):
                 record=dict(record,finished_at=datetime.utcnow().isoformat())
             if prior:
                 aid=prior[1]
-                cur.execute('UPDATE dbo.access_attempts SET finished_at=?,user_id=?,method=?,decision=?,reason_code=? WHERE id=?',
-                    stamp(record.get('finished_at')),uid,record['method'],outcome,reason,aid)
+                cur.execute('UPDATE dbo.access_attempts SET finished_at=?,user_id=?,method=?,decision=?,reason_code=?,zone_id=COALESCE(?,zone_id) WHERE id=?',
+                    stamp(record.get('finished_at')),uid,record['method'],outcome,reason,zone,aid)
                 cur.execute('UPDATE dbo.edge_records SET record_version=?,outcome=?,reason=? WHERE record_id=?',version,outcome,reason,record['id'])
             else:
-                aid=cur.execute('INSERT dbo.access_attempts(started_at,finished_at,user_id,method,decision,reason_code,settings_revision_id) OUTPUT INSERTED.id VALUES (?,?,?,?,?,?,?)',
-                    stamp(record['started_at']),stamp(record.get('finished_at')),uid,record['method'],outcome,reason,record['revision']).fetchval()
+                aid=cur.execute('INSERT dbo.access_attempts(started_at,finished_at,user_id,method,decision,reason_code,settings_revision_id,zone_id,controller_id) OUTPUT INSERTED.id VALUES (?,?,?,?,?,?,?,?,?)',
+                    stamp(record['started_at']),stamp(record.get('finished_at')),uid,record['method'],outcome,reason,record['revision'],zone,record.get('controller_id')).fetchval()
                 cur.execute('INSERT dbo.edge_records VALUES (?,?,?,?,?,?)',record['id'],'attempt',version,aid,outcome,reason)
             previous=prior[0] if prior else -1
             if zone_rejected and record['method'] in ('face','face_pin'):

@@ -1,3 +1,7 @@
+# Manipulator prezentacyjny bez konta SQL — 1.4.24
+
+Nowe programy: `FaceAccessGateway.exe` na komputer z SQL oraz `FaceAccessManipulator.exe` dla uczestników. Instrukcja eksportu paczki i konfiguracji centrali: [docs/manipulator-centralny.md](docs/manipulator-centralny.md). Uproszczony manipulator nie wymaga ODBC. Zdalny interkom i panel recepcji są nadal dostępne w pełnej aplikacji.
+
 # SQL Server i sterownik ODBC
 
 ## SQL Server Express
@@ -24,3 +28,32 @@ Logowanie SQL wymaga trybu mieszanego i skonfigurowanego loginu na serwerze. Aby
 Zainstaluj sterownik na każdym komputerze uruchamiającym aplikację. Wymagana jest wersja **18 x64**; sam Driver 17 nie wystarczy. Nie trzeba tworzyć źródła danych ODBC DSN.
 
 Instalator ODBC 18.7 lub nowszy zawiera wymagany runtime Visual C++. Przy starszym sterowniku postępuj zgodnie z wymaganiami podanymi na stronie Microsoft.
+
+
+### Dzwonek manipulatora (1.4.18)
+
+Przycisk 🔔 na dole manipulatora odtwarza dźwięk także wtedy, gdy klawiatura PIN jest ukryta. W Konfiguracji → Dzwonek manipulatora wybierz lokalny plik WAV (PCM), kliknij „Zapisz dźwięk” i sprawdź „Odtwórz testowo”. Ustawienie jest zapamiętywane na komputerze. Dzwonek działa bez połączenia SQL i nie tworzy próby wejścia. Pusta zapisana ścieżka wyłącza dźwięk.
+
+### Recepcja i interkom LAN (1.4.19)
+
+Dzwonek w strefie 1 — Recepcja włącza panel recepcji z kamerą i przyciskami Interkom, Otwórz drzwi oraz Wezwij ochronę. Głos i obraz mogą być przesyłane między dwoma komputerami Windows 11; otwarcie drzwi i powiadomienia ochrony pozostają symulowane. Szczegóły konfiguracji: [docs/recepcja-interkom.md](docs/recepcja-interkom.md).
+
+### Dodatkowe funkcje planowane
+
+Poza bieżącym zakresem programu pozostają: oznaczanie osób niepożądanych (odmowa, alert ochrony i opcjonalny alarm) oraz obsługa kamer 3D. Opis propozycji: [docs/dodatkowe-funkcje.md](docs/dodatkowe-funkcje.md). Żadna z tych funkcji nie jest dostępna w wersji 1.4.20.
+
+Aktualizacja usuwa nieużywane pole audible, dodatkowy status i ustawienie alarmu. Nie zmienia statusów osób.
+
+### Strefy (1.4.20)
+
+Strefa 1 — Recepcja jest dostępna dla jednego manipulatora. Nowe strefy tworzy administrator przyciskiem „Dodaj strefę” w Zarządzaniu, a następnie przypisuje je do osób i manipulatorów. Ustawienia są synchronizowane do pracy offline. Aby zwolnić przypisanie recepcji, wybierz „Nieprzypisany” lub inną strefę dla dotychczasowego manipulatora.
+
+### Dzwonek na recepcji (1.4.21)
+
+Dźwięk gra lokalnie oraz na połączonym stanowisku LAN z wybraną rolą Recepcja. Przy innych rolach gra wyłącznie przy wejściu. Źródłowy plik WAV jest przesyłany automatycznie (do 16 MB); na odbiorcy nie trzeba wybierać osobnego dźwięku.
+
+### Przenośny dzwonek i automatyczne IP (1.4.22)
+
+Plik dzwonka umieść w folderze `sounds` obok aplikacji. W ustawieniu wpisz jego nazwę; aplikacja zapisuje względne `sounds/nazwa.wav`. Nazwę można podać później.
+
+Stanowisko recepcji automatycznie wykrywa IP komputera przy wejściu, gdy pole IP jest puste. Wybierz role stanowisk i ustaw identyczny kod parowania oraz port. Wykrywanie wymaga wspólnej sieci lokalnej i dostępnego UDP; obraz, głos i sterowanie używają TCP (domyślnie oba 47861).

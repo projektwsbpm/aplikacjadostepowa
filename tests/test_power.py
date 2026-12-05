@@ -34,7 +34,7 @@ def test_power_queue_retries_and_notifies_only_after_save(monkeypatch):
     monkeypatch.setattr(gui,'read_ac_power',lambda:on_ac[0])
     monkeypatch.setattr(gui.time,'monotonic',lambda:now[0])
     state=SimpleNamespace(power_monitor=PowerMonitor(),power_events=[],power_log_busy=False,
-                          power_retry_at=0.0,db=None,log=lambda text,*a:messages.append(text))
+                          power_retry_at=0.0,db=None,log=lambda text,*a,**kw:messages.append(text))
     def run(work,success,exclusive):
         assert exclusive is False
         try: result=work()

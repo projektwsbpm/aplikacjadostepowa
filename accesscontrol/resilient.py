@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 import pyodbc
 from .config import APP_DIR
+from .demo_roles import SECURITY_ALERTS
 from .polish import label
 from .sd_card import VirtualSD, CardError, CardFull
 from .rules import verify_pin
@@ -50,6 +51,7 @@ class ResilientDatabase:
         self.online=False
         self.cache=None
         self.attempts={}
+        self.reception_call=None
         self.alerts=[]
         self.states={}
         self.lock=threading.RLock()
@@ -150,7 +152,9 @@ class ResilientDatabase:
                      if uuid.UUID(str(row['controller_id']))==identity]
         except (ValueError,TypeError,KeyError,AttributeError):
             return None
-        return matches[0] if len(matches)==1 and matches[0] in (1,2,3) else None
+        from .zones import ZONES
+        known={z['id'] for z in snapshot.get('zones',[])} if 'zones' in snapshot else set(ZONES)
+        return matches[0] if len(matches)==1 and matches[0] in known else None
 
     def _import_logged_record(self, record):
         event_ids=[]
@@ -252,12 +256,24 @@ class ResilientDatabase:
             return [dict(t,embedding=base64.b64decode(t['embedding'])) for t in self._snapshot()['templates'] if t['model_identifier']==model]
 
     def operators(self): return copy.deepcopy(self._snapshot()['operators'])
-    def permissions(self, operator): return {r['code'] for r in self._snapshot()['permissions'] if r['operator_id']==operator}
+    def permissions(self, operator):
+        snapshot=self._snapshot()
+        codes={row['code'] for row in snapshot['permissions'] if row['operator_id']==operator}
+        if not self.online:
+            account=next((row for row in snapshot['operators'] if row['id']==operator),None)
+            if account and any(row['id']==account['role_id'] and row['name']=='Service'
+                               and row['is_builtin'] for row in snapshot['roles']):
+                return {'service.mode'}  # Limit older cached Service accounts until SQL updates the role.
+        return codes
     def roles(self): return copy.deepcopy(self._snapshot()['roles'])
     def role_codes(self, role): return {r['code'] for r in self._snapshot()['role_codes'] if r['role_id']==role}
 
     def _authorize(self, operator, code):
         if code not in self.permissions(operator): raise PermissionError('Brak uprawnienia: '+code)
+
+    def zones(self):
+        from .zones import ZONES
+        return copy.deepcopy(self._snapshot().get('zones',[dict(id=z,name=name) for z,name in ZONES.items()]))
 
     def people(self, operator):
         self._authorize(operator,'users.view')
@@ -269,18 +285,36 @@ class ResilientDatabase:
         if self.online: return self._admin('history',operator)
         users={u['id']:u for u in self._snapshot()['users']}
         return [dict(id=r['id'],started_at=r['started_at'],first_name=users.get(r.get('user_id'),{}).get('first_name'),
-            last_name=users.get(r.get('user_id'),{}).get('last_name'),method=r['method'],decision=r['decision'],reason_code=r.get('reason'))
+            last_name=users.get(r.get('user_id'),{}).get('last_name'),method=r['method'],decision=r['decision'],reason_code=r.get('reason'),zone_id=r.get('zone_id'))
             for r in sorted(self.card.records(),key=lambda r:r.get('started_at',''),reverse=True) if r['type']=='attempt'][:500]
 
     def events(self, operator, *, live=False, **filters):
         with self.lock:
-            self._authorize(operator,'diagnostics.view')
+            if not self.permissions(operator)&{'diagnostics.view','service.mode'}:
+                raise PermissionError('Brak uprawnienia do diagnostyki.')
             if not self.online:
                 return []  # Current offline events are emitted directly into diagnostics.
             events=self._admin('events',operator,**filters)
             if live:
                 return [event for event in events if event['id'] not in self.logged_event_ids]
             return events
+
+    def security_alerts(self, operator):
+        with self.lock:
+            self._authorize(operator,'security.alerts')
+            if self.online:
+                return self._admin('security_alerts',operator)
+            alerts=[]
+            for record in self.card.records():
+                events=record.get('events',[]) if record['type']=='attempt' else [record]
+                for event in events:
+                    if event.get('kind') not in SECURITY_ALERTS or 'security' not in event.get('recipients',()):
+                        continue
+                    details=event.get('details',{})
+                    alerts.append(dict(id=None,created_at=event['created_at'],event_type=event['kind'],
+                        zone_id=details.get('zone_id',record.get('zone_id')),controller_name=details.get(
+                            'controller_name',self.config.get('controller_name')),acknowledged_at=None,acknowledged_by=None))
+            return sorted(alerts,key=lambda alert:alert['created_at'],reverse=True)[:500]
 
     def register_cameras(self, operator, devices):
         self._authorize(operator,'settings.manage')
@@ -332,6 +366,7 @@ class ResilientDatabase:
                     record.update(decision='denied',reason='person_no_longer_active')
             if record.get('user_id') is not None and record['decision'] in ('pending','granted'):
                 zone=self._controller_zone(self.cache)
+                record['zone_id']=zone
                 if zone is None or not any(z['user_id']==record['user_id'] and z['zone_id']==zone for z in self.cache.get('user_zones',[])):
                     record.update(decision='denied',reason='zone_denied' if zone is not None else 'controller_zone_unknown',finished_at=utcnow())
                     if record['method'] in ('face','face_pin'):
@@ -350,11 +385,54 @@ class ResilientDatabase:
             self.maintenance(sync=False)
             return record['decision'],record.get('reason')
 
+    def reception_state(self):
+        # Read snapshots without waiting for a worker's SQL/SD lock on the GUI thread.
+        enabled=(self._controller_zone(self.cache)==1 and
+                 sum(row['zone_id']==1 for row in (self.cache or {}).get('controller_zones',[]))==1)
+        call=self.reception_call
+        if not enabled or (call and time.monotonic()>=call['expires']):
+            call=None
+        return dict(enabled=enabled,call=dict(call) if call else None)
+
+    def ring_reception(self):
+        with self.lock:
+            state=self.reception_state()
+            if not state['enabled']:
+                return False
+            call=state['call'] or dict(id=str(uuid.uuid4()),expires=time.monotonic()+120,intercom=False)
+            self.record_event('reception_bell',{'call_id':call['id'],'zone_id':1,'simulation':True})
+            self.reception_call=call
+            return True
+
+    def reception_action(self,operator,call_id,action):
+        with self.lock:
+            self.refresh_source(force=True)
+            self._authorize(operator,'reception.control')
+            state=self.reception_state()
+            call=state['call']
+            if not state['enabled'] or not call or call['id']!=call_id:
+                raise ValueError('Wywołanie recepcji wygasło lub manipulator nie jest jedynym przypisanym do strefy 1 — Recepcja.')
+            if action not in ('intercom','open','security'):
+                raise ValueError('Nieprawidłowa czynność recepcji.')
+            if action=='open' and any(a['decision']=='pending' for a in self.attempts.values()):
+                raise ValueError('Najpierw zakończ trwającą próbę wejścia.')
+            kind='reception_door_opened' if action=='open' else 'reception_security_called' if action=='security' else 'reception_intercom'
+            talking=not call['intercom'] if action=='intercom' else False
+            self.record_event(kind,{'operator_id':operator,'call_id':call_id,'zone_id':1,
+                                   'simulation':action!='intercom','intercom_active':talking},
+                              ('security',) if action in ('open','security') else ())
+            if action=='open':
+                self.reception_call=None
+            elif action=='intercom':
+                self.reception_call['intercom']=talking
+            return action
+
     def start_attempt(self, method, revision):
         with self.lock:
             self.refresh_source(force=True)
             record=dict(id=str(uuid.uuid4()),type='attempt',version=0,method=method,revision=revision,controller_id=self.config['controller_id'],
-                started_at=utcnow(),finished_at=None,decision='pending',reason=None,user_id=None,observations=[])
+                started_at=utcnow(),finished_at=None,decision='pending',reason=None,user_id=None,observations=[],
+                zone_id=self._controller_zone(self.cache))
             self._add_event(record,'access_started',{'method':method})
             self._persist_attempt(record)
             self.attempts[record['id']]=record
@@ -440,7 +518,11 @@ class ResilientDatabase:
         self.record_event(kind,{'observed_at':observed_at},('client','service'),already_logged=True)
 
     def record_start_spam(self):
-        self.record_event('login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30},('security',),already_logged=True)
+        with self.lock:
+            snapshot=self._snapshot()
+            self.record_event('login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30,
+                'controller_name':self.config.get('controller_name'),
+                'zone_id':self._controller_zone(snapshot)},('security',),already_logged=True)
 
     def camera_event(self, camera, kind, details, recipients=(), *, already_logged=False):
         self.record_event(kind,details,recipients,camera,already_logged=already_logged)

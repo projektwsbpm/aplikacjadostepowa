@@ -21,11 +21,15 @@ DEFAULT_SETTINGS = {
     "access_history_retention_years": 5,
 }
 PERMISSIONS = {
+    "zones.manage": "Create custom access zones",
     "users.zones": "Assign user zones", "controllers.zones": "Assign controller zones",
     "users.view": "View people", "users.create": "Add people",
     "users.edit": "Edit people and enroll faces", "users.delete": "Delete people",
     "pins.change": "Change PIN", "pins.test": "Test PIN",
-    "history.view": "View entry history", "diagnostics.view": "View diagnostics",
+    "history.view": "View entry history", "diagnostics.view": "View all diagnostics",
+    "service.mode": "Use service diagnostics and camera preview",
+    "reception.control": "Use office reception preview and simulated door release",
+    "security.alerts": "View and acknowledge security alerts",
     "roles.manage": "Manage roles and permission conflicts",
     "operators.manage": "Manage operator accounts", "settings.manage": "Manage configuration",
 }
@@ -46,6 +50,7 @@ def load_config():
     config = json.loads(path.read_text(encoding="utf-8"))
     config.pop('detector_path', None)
     config.pop('recognizer_path', None)
+    config.pop('audible_sound_path', None)
     return config
 
 def camera_profile(config, identifier):
@@ -57,7 +62,7 @@ def camera_profile(config, identifier):
 
 
 def save_config(config):
-    config = {k:v for k,v in config.items() if k not in ('detector_path','recognizer_path')}
+    config = {k:v for k,v in config.items() if k not in ('detector_path','recognizer_path','audible_sound_path')}
     APP_DIR.mkdir(parents=True, exist_ok=True)
     path = APP_DIR / "config.json"
     temporary = path.with_suffix(".tmp")

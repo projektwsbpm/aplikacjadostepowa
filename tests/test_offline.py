@@ -295,3 +295,97 @@ def test_live_diagnostics_skip_synchronized_events_but_keep_sql_history(tmp_path
     assert {e['recipient_type'] for e in archived if e['event_type']=='camera_unavailable'}=={'service','client'}
     assert any(e['event_type']=='database_offline_restored' for e in archived)
     assert any(e['event_type']=='camera_online' for e in archived)
+
+
+def test_reception_only_explicit_office_zone_and_authorized_actions(tmp_path):
+    sql=SQL();card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    sql.data['controller_zones'][0]['zone_id']=2
+    db.health()
+    assert not db.ring_reception()  # Biura is no longer reception.
+    sql.data['controller_zones'][0]['zone_id']=1
+    db.refresh_source(force=True)
+    assert db.ring_reception()
+    call_id=db.reception_state()['call']['id']
+    with pytest.raises(PermissionError): db.reception_action(1,call_id,'open')
+    sql.data['permissions'].append(dict(operator_id=1,code='reception.control'))
+    assert db.reception_action(1,call_id,'intercom')=='intercom'
+    assert db.reception_state()['call']['intercom']
+    db.set_flags({'simulate_db_failure':True})
+    assert db.reception_action(1,call_id,'open')=='open'
+    assert db.reception_state()['call'] is None
+    events=[e for e in card.records() if e.get('kind')=='reception_door_opened']
+    assert len(events)==1 and events[0]['details']['operator_id']==1
+    assert events[0]['recipients']==['security']
+    with pytest.raises(ValueError): db.reception_action(1,call_id,'open')
+
+
+def test_reception_expiry_zone_change_and_pending_attempt_block_release(tmp_path):
+    sql=SQL();sql.data['controller_zones'][0]['zone_id']=1
+    sql.data['permissions'].append(dict(operator_id=1,code='reception.control'))
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    db.health();assert db.ring_reception()
+    call_id=db.reception_state()['call']['id']
+    aid=db.start_attempt('pin',1)
+    with pytest.raises(ValueError,match='trwającą'): db.reception_action(1,call_id,'open')
+    db.finish_attempt(aid,Decision('retry','cancelled'))
+    db.reception_call['expires']=0
+    assert db.reception_state()['call'] is None
+    with pytest.raises(ValueError): db.reception_action(1,call_id,'open')
+    assert db.ring_reception()
+    call_id=db.reception_state()['call']['id']
+    sql.data['controller_zones'][0]['zone_id']=3
+    with pytest.raises(ValueError): db.reception_action(1,call_id,'open')
+    assert not db.reception_state()['enabled']
+
+
+def test_reception_security_call_is_logged_for_security(tmp_path):
+    sql=SQL();sql.data['controller_zones'][0]['zone_id']=1
+    sql.data['permissions'].append(dict(operator_id=1,code='reception.control'))
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    db.health();db.set_flags({'simulate_db_failure':True});db.ring_reception()
+    call_id=db.reception_state()['call']['id']
+    db.reception_action(1,call_id,'security')
+    assert db.reception_state()['call']['id']==call_id
+    alerts=[e for e in card.records() if e.get('kind')=='reception_security_called']
+    assert len(alerts)==1
+    assert alerts[0]['recipients']==['security']
+    assert alerts[0]['details']['zone_id']==1
+
+
+def test_custom_zone_membership_is_enforced_offline(tmp_path):
+    sql=SQL();sql.data['zones']=[dict(id=1,name='Recepcja'),dict(id=7,name='Magazyn')]
+    sql.data['controller_zones'][0]['zone_id']=7
+    sql.data['user_zones']=[dict(user_id=1,zone_id=7)]
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    db.health();db.set_flags({'simulate_db_failure':True})
+    assert db.zones()[1]['name']=='Magazyn'
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))[0]=='granted'
+    assert db.attempts[aid]['zone_id']==7
+    data=card.load_users();data['user_zones']=[];card.save_users(data)
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))==('denied','zone_denied')
+    assert not db.ring_reception()
+
+
+def test_legacy_duplicate_reception_controllers_disable_reception(tmp_path):
+    sql=SQL();sql.data['controller_zones'].append(dict(controller_id=str(uuid.uuid4()),zone_id=1))
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    db.health()
+    assert not db.reception_state()['enabled']
+    assert not db.ring_reception()
+
+
+def test_unknown_custom_zone_blocks_access(tmp_path):
+    sql=SQL();sql.data['zones']=[dict(id=1,name='Recepcja')]
+    sql.data['controller_zones'][0]['zone_id']=99
+    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
+    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
+    db.health();db.set_flags({'simulate_db_failure':True})
+    aid=db.start_attempt('face',1)
+    assert db.finish_attempt(aid,Decision('granted','face_match',1))==('denied','controller_zone_unknown')

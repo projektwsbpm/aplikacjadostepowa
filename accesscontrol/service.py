@@ -6,7 +6,7 @@ from .antispoof import AntiSpoofEngine, FrameGate, MODEL_NAME
 from .cameras import Camera, FaceEngine, quality_suspicion
 from .rules import Decision, decide_face
 from .night_mode import ScanImageCheck
-from .presentation import PresentationCheck
+from .presentation import PresentationCheck, inspect_frame
 
 
 class AccessService:
@@ -52,20 +52,79 @@ class AccessService:
         self.engine,self.antispoof=engine,antispoof
         return self.engine.identifier
 
-    def snapshots(self,settings):
+    def snapshots(self,settings,*,copy_frame=True):
         if self.simulate_camera_failure and len(self.cameras)==2:
             return [dict(device=c.device,state='unavailable',frame=None,error='Symulacja awarii kamery')
                     for c in self.cameras]
-        return [c.snapshot(settings['camera_failure_timeout_seconds']) for c in self.cameras]
+        if copy_frame:
+            return [c.snapshot(settings['camera_failure_timeout_seconds']) for c in self.cameras]
+        return [c.snapshot(settings['camera_failure_timeout_seconds'],copy_frame=False) for c in self.cameras]
 
     def pin_only(self,settings):
         states=self.snapshots(settings)
         return len(states)==2 and all(s['state']=='unavailable' for s in states)
 
-    def scan(self, progress=None):
+    def service_scan(self, operator, settings):
+        if 'service.mode' not in self.db.permissions(operator):
+            raise PermissionError('Brak uprawnienia do trybu serwisowego.')
+        self.cancel.clear()
+        if self.engine is None or self.antispoof is None:
+            try:
+                self.load_models()
+            except Exception:
+                results=[{'reason':'service_models_unavailable'}]
+            else:
+                results=[]
+        else:
+            results=[]
+        if not results:
+            snapshots=self.snapshots(settings)
+            for index in range(2):
+                if self.cancel.is_set():
+                    return [{'reason':'cancelled'}]
+                snapshot=snapshots[index] if index<len(snapshots) else None
+                if snapshot is None:
+                    results.append(dict(camera=f'Kamera {"AB"[index]}',reason='service_camera_not_configured'))
+                    continue
+                name=snapshot['device']['name']
+                try:
+                    reason=self.service_camera_error(snapshot,settings)
+                except Exception:
+                    reason='scan_failed'
+                if reason:
+                    results.append(dict(camera=name,reason=reason))
+        for details in results or [{}]:
+            try:
+                self.db.record_event('service_scan_failed' if results else 'service_scan_passed',details,
+                                     already_logged=True)
+            except OSError:
+                results.append({'reason':'service_log_unavailable'})
+                break
+        return results
+
+    def service_camera_error(self,snapshot,settings):
+        frame=snapshot['frame']
+        if frame is None:
+            return 'camera_scan_obscured' if snapshot.get('image_issue') else 'camera_unavailable'
+        count,embedding,boxes=self.engine.extract_details(frame)
+        if count>1:
+            return 'multiple_faces'
+        if count==0:
+            return 'no_usable_face'
+        if embedding is None or not boxes:
+            return 'scan_failed'
+        quality=inspect_frame(frame,boxes[0])['quality_issue']
+        if quality:
+            return quality
+        if self.antispoof.evaluate(frame,boxes[0],settings['antispoof_threshold'])['state']!='live':
+            return 'antispoof_uncertain'
+        return None
+
+    def scan(self, progress=None, *, reset_cancel=True):
         if self.pending:
             self.cancel_pending('cancelled')
-        self.cancel.clear()
+        if reset_cancel:
+            self.cancel.clear()
         revision,settings=self.db.settings()
         expected=1 if self.config.get('single_camera_test',False) else 2
         if len(self.cameras)!=expected:

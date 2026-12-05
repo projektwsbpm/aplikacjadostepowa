@@ -1,3 +1,66 @@
+## 1.4.23
+
+- Add default-on half-duplex echo suppression: mute outbound microphone audio during audible incoming playback and its buffer/tail interval.
+- Ignore silence and DC offset, clear suppression when a call ends, and use asymmetric release timing to avoid simultaneous-talk lockstep.
+- Allow disabling simple suppression in LAN configuration when using headsets.
+
+## 1.4.22
+
+- Discover the paired controller IP automatically on the LAN using authenticated UDP discovery; rediscover after disconnect. Keep manual IP as an optional override.
+
+- Store the doorbell as a portable sounds/filename.wav reference next to the executable, independent of the shortcut working directory.
+- Allow saving the filename before supplying the WAV and ship the sounds folder in the Windows ZIP.
+
+## 1.4.21
+
+- Play the same doorbell WAV on the paired receiving station only while its selected operator has the Reception role; keep local playback for every role.
+- Send one-shot events per button press with role-session validation, deduplication and no replay after role switches or reconnection.
+- Transfer the source WAV automatically (up to 16 MB), without configuring another sound on the receiving computer.
+
+## 1.4.20
+
+- Reserve zone 1 (Recepcja) for a single explicitly assigned controller; remove implicit zone assignment and allow clearing assignments.
+- Add administrator-created custom zones, dynamic assignment forms and security filters, with offline zone membership enforcement.
+
+- Remove the Non grata status, per-person audible flag, alarm configuration, generated security alerts and sound playback on access decisions.
+- Remove the unused SQL status extension and sound column without changing user statuses.
+- Keep the doorbell, reception panel and LAN intercom. Document unwanted-person marking and 3D cameras as future optional features only.
+
+## 1.4.19
+
+- Add an office-only reception panel triggered by the doorbell, with live preview, intercom, simulated door release and security call.
+- Add paired TCP LAN transport for two Windows stations, bidirectional microphone audio and camera preview; stop audio on timeout, role loss and disconnect.
+- Enforce reception permissions and office assignment on the controller; audit manual door release and security calls with simulated notifications.
+- Document LAN configuration and keep normal access-result payloads compatible with existing consumers.
+
+## 1.4.18
+
+- Add an always-visible doorbell button below the controller keypad and a separate local WAV selection, save and playback test.
+- Ring without starting an access attempt or requiring SQL connectivity.
+
+## 1.4.17
+
+- Replace the audible checkbox with Non grata status: deny access, notify security (demo simulation) and play the configured WAV alarm.
+- Apply to recognized faces and valid PINs, including offline attempts. Keep ambiguous faces subject to PIN identification.
+- Derive the hidden audible flag from status; automatically extend the SQL status constraint.
+
+## 1.4.16
+
+- Add an optional audible checkbox per person and a local WAV file setting with test playback.
+- Play once after granted face or PIN access, including offline access; never on refusal, pending PIN or service scans.
+- Migrate the audible flag automatically with existing users disabled by default.
+
+## 1.4.15
+
+- Highlight enrollment validation, weak/duplicate PIN, capture and save errors in larger, bold red text.
+- Use the same prominent styling for warning dialogs and face similarity confirmation. Reset inline styling when normal guidance resumes.
+
+## 1.4.14
+
+- Add a demo service view with two camera previews, diagnostic-only logs and a test scan that does not create access attempts.
+- Add a demo security view with access outcomes, historical zones and security alert acknowledgements.
+- Provision the demo roles and extend the SQL schema at connection time.
+
 ## 1.4.13
 
 - Keep up to three distinct neutral templates and two smile templates from early and later moments of the same enrollment.

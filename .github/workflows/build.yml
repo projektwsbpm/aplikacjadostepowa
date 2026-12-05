@@ -30,7 +30,7 @@ jobs:
           curl -sSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/packages-microsoft-prod.deb
           sudo dpkg -i /tmp/packages-microsoft-prod.deb
           sudo apt-get update -qq
-          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 libegl1 libopengl0
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 libegl1 libopengl0 libpulse0
           python -m pip install -r requirements.txt pytest
       - name: Run focused application and real SQL checks
         env:

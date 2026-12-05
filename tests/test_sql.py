@@ -38,8 +38,8 @@ def test_sql_end_to_end(tmp_path):
         power_notices=db.read("SELECT e.event_type,n.recipient_type,n.status FROM dbo.notifications n JOIN dbo.system_events e ON e.id=n.event_id WHERE e.event_type IN ('emergency_power','primary_power_restored')")
         assert {(r['event_type'],r['recipient_type'],r['status']) for r in power_notices} == {
             (kind,recipient,'simulated') for kind in ('emergency_power','primary_power_restored') for recipient in ('client','service')}
-        from datetime import datetime, timedelta
-        cutoff=datetime.utcnow()-timedelta(days=1)
+        from datetime import datetime, timedelta, timezone
+        cutoff=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(days=1)
         with db.transaction() as cur:
             cur.execute("UPDATE dbo.system_events SET created_at=? WHERE event_type='emergency_power'",cutoff-timedelta(hours=1))
         live=db.events(admin,since=cutoff)
@@ -131,6 +131,14 @@ def test_sql_end_to_end(tmp_path):
         text=details_text(db.events(admin,event_types=['controller_zone_changed'])[0]['details_json'])
         assert 'do strefy 1' in text and 'Poprzednia strefa: 2' in text
         assert db.people(admin)[0]['zone_ids']=='1'
+        # Check the security view while these zone-scoped attempts still exist.
+        security=next(o['id'] for o in db.operators() if o['login']=='security')
+        scoped_ids={db.read('SELECT sql_id FROM dbo.edge_records WHERE record_id=?',zid)[0]['sql_id']
+                    for zid in zone_entries}
+        scoped_history=[row for row in db.history(security) if row['id'] in scoped_ids]
+        assert len(scoped_history)==3
+        assert {row['zone_id'] for row in scoped_history}=={2}
+        assert sorted(row['decision'] for row in scoped_history)==['denied','denied','granted']
         with db.transaction() as cur:
             for zid in zone_entries:
                 aid=cur.execute('SELECT sql_id FROM dbo.edge_records WHERE record_id=?',zid).fetchval()
@@ -200,7 +208,10 @@ def test_sql_end_to_end(tmp_path):
             db.events(security)
         with pytest.raises(PermissionError):
             db.security_alerts(service)
-        assert any(row['zone_id'] is not None for row in db.history(security))
+        # Zone-scoped fixtures were removed above; these legacy attempts have no controller.
+        legacy_history=db.history(security)
+        assert len(legacy_history)==5
+        assert all(row['zone_id'] is None for row in legacy_history)
         edge.record_event('service_scan_failed',{'camera':'Camera A','user_id':42})
         logs=db.events(service)
         assert all(row['subject_user_id'] is None for row in logs)

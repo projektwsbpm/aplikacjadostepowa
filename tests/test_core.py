@@ -484,7 +484,7 @@ def test_model_directory_ignores_saved_paths_and_working_directory(tmp_path,monk
     assert config.model_directory()==exe.parent/'models'
     monkeypatch.setattr(config,'APP_DIR',tmp_path/'settings')
     config.save_config(dict(server='test',detector_path='old',recognizer_path='old'))
-    assert config.load_config()=={'server':'test'}
+    assert config.load_config()=={'server':'test','doorbell_sound_path':config.DEFAULT_DOORBELL_SOUND}
 
 
 def test_face_pin_requires_explicit_antispoof_confirmation():

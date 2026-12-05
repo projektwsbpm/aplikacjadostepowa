@@ -1,7 +1,3 @@
-# Manipulator prezentacyjny bez konta SQL — 1.4.24
-
-Nowe programy: `FaceAccessGateway.exe` na komputer z SQL oraz `FaceAccessManipulator.exe` dla uczestników. Instrukcja eksportu paczki i konfiguracji centrali: [docs/manipulator-centralny.md](docs/manipulator-centralny.md). Uproszczony manipulator nie wymaga ODBC. Zdalny interkom i panel recepcji są nadal dostępne w pełnej aplikacji.
-
 # SQL Server i sterownik ODBC
 
 ## SQL Server Express

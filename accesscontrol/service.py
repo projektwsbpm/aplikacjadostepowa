@@ -120,11 +120,10 @@ class AccessService:
             return 'antispoof_uncertain'
         return None
 
-    def scan(self, progress=None, *, reset_cancel=True):
+    def scan(self, progress=None):
         if self.pending:
             self.cancel_pending('cancelled')
-        if reset_cancel:
-            self.cancel.clear()
+        self.cancel.clear()
         revision,settings=self.db.settings()
         expected=1 if self.config.get('single_camera_test',False) else 2
         if len(self.cameras)!=expected:

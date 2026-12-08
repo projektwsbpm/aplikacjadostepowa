@@ -14,7 +14,9 @@ from .pin_guard import PinGuard, PinGuardStore
 from .demo_roles import SECURITY_ALERTS
 from .polish import label
 from .sd_card import VirtualSD, CardError, CardFull
-from .rules import verify_pin
+from .rules import verify_pin, Decision
+from .availability import available
+from .service_access import expanded_alert
 
 
 def utcnow():
@@ -54,6 +56,7 @@ class ResilientDatabase:
         pin_identity=hashlib.sha256(controller.encode()).hexdigest()
         pin_root=(self.card.root/'pin_security') if card is not None else APP_DIR/'pin_security'/pin_identity
         self.pin_guard=PinGuard(PinGuardStore(pin_root,pin_identity,cipher=self.card.cipher if card is not None else None))
+        self.capture_security_photo=None
         self.notify=notify or (lambda *args:None)
         self.online=False
         self.cache=None
@@ -72,6 +75,8 @@ class ResilientDatabase:
     def set_flags(self, config, initial=False):
         with self.lock:
             self.config.update(config)
+            if hasattr(self.sql,'config'):
+                self.sql.config['extended_security_alerts']=bool(self.config.get('extended_security_alerts'))
             previous_simulation=self.simulate_db if not initial else False
             self.simulate_db=bool(self.config.get('simulate_db_failure'))
             if previous_simulation and not self.simulate_db:
@@ -155,12 +160,12 @@ class ResilientDatabase:
         # SQL Server may serialize UUIDs in uppercase; UUID equality is case-insensitive.
         try:
             identity=uuid.UUID(str(self.config['controller_id']))
-            matches=[row['zone_id'] for row in snapshot.get('controller_zones',[])
+            matches=[row['zone_id'] for row in (snapshot or {}).get('controller_zones',[])
                      if uuid.UUID(str(row['controller_id']))==identity]
         except (ValueError,TypeError,KeyError,AttributeError):
             return None
         from .zones import ZONES
-        known={z['id'] for z in snapshot.get('zones',[])} if 'zones' in snapshot else set(ZONES)
+        known={z['id'] for z in snapshot.get('zones',[])} if snapshot and 'zones' in snapshot else set(ZONES)
         return matches[0] if len(matches)==1 and matches[0] in known else None
 
     def _import_logged_record(self, record):
@@ -323,7 +328,7 @@ class ResilientDatabase:
                     details=event.get('details',{})
                     alerts.append(dict(id=None,created_at=event['created_at'],event_type=event['kind'],
                         zone_id=details.get('zone_id',record.get('zone_id')),controller_name=details.get(
-                            'controller_name',self.config.get('controller_name')),acknowledged_at=None,acknowledged_by=None))
+                            'controller_name',self.config.get('controller_name')),details_json=details,acknowledged_at=None,acknowledged_by=None))
             return sorted(alerts,key=lambda alert:alert['created_at'],reverse=True)[:500]
 
     def register_cameras(self, operator, devices):
@@ -356,8 +361,28 @@ class ResilientDatabase:
         record.setdefault('events',[]).append(dict(version=record['version'],kind=kind,details=details or {},
             recipients=list(recipients),severity=severity,created_at=utcnow()))
 
+    def security_details(self, details):
+        return expanded_alert(details, bool(self.config.get('extended_security_alerts')),self.capture_security_photo)
+
+    def set_security_capture(self, callback):
+        self.capture_security_photo=callback
+        self.sql.capture_security_photo=callback
+
+    def scan_if_available(self, scan):
+        with self.lock:
+            self.refresh_source(force=True)
+            snapshot=self._snapshot()
+            if not available(snapshot.get('availability',{}),self.config.get('controller_id')):
+                aid=self.start_attempt('face',snapshot['revision'])
+                outcome,reason=self.finish_attempt(aid,Decision('denied','controller_unavailable'))
+                return dict(outcome=outcome,reason=reason)
+        return scan()
+
     def _persist_attempt(self, record, pin=None):
         with self.lock:
+            for event in record.get('events',[]):
+                if 'security' in event.get('recipients',()) and event['version']==record['version']:
+                    event['details']=self.security_details(event.get('details',{}))
             if self.online and not self.simulate_db:
                 try:
                     result=self.sql.import_edge_record(record,validate_current=True,pin=pin)
@@ -370,6 +395,12 @@ class ResilientDatabase:
                     except OSError: pass
                     return result
             self._require_cache()
+            if record['version']>0 and record['decision'] in ('pending','granted') and not available(self.cache.get('availability',{}),self.config.get('controller_id')):
+                record.update(decision='denied',reason='controller_unavailable',finished_at=utcnow())
+                for event in record.get('events',[]):
+                    if event['version']==record['version'] and event['kind'].startswith('access_'):
+                        event.update(kind='access_denied',details={'reason':'controller_unavailable'},recipients=[])
+            zone=record.get('zone_id')
             if record.get('user_id') is not None and record['decision'] in ('pending','granted'):
                 person=next((u for u in self.cache['users'] if u['id']==record['user_id']),None)
                 if not person or person['status']!='active':
@@ -380,7 +411,7 @@ class ResilientDatabase:
                 if zone is None or not any(z['user_id']==record['user_id'] and z['zone_id']==zone for z in self.cache.get('user_zones',[])):
                     record.update(decision='denied',reason='zone_denied' if zone is not None else 'controller_zone_unknown',finished_at=utcnow())
                     if record['method'] in ('face','face_pin'):
-                        self._add_event(record,'zone_access_alert',{'controller_id':self.config['controller_id'],'zone_id':zone,'user_id':record['user_id']},('security',),'warning')
+                        self._add_event(record,'zone_access_alert',self.security_details({'controller_id':self.config['controller_id'],'zone_id':zone,'user_id':record['user_id']}),('security',),'warning')
                     for event in record.get('events',[]):
                         if event['version']==record['version'] and event['kind'].startswith('access_'):
                             event.update(kind='access_denied',details={'reason':record['reason']},recipients=[])
@@ -424,6 +455,8 @@ class ResilientDatabase:
                 raise ValueError('Wywołanie recepcji wygasło lub manipulator nie jest jedynym przypisanym do strefy 1 — Recepcja.')
             if action not in ('intercom','open','security'):
                 raise ValueError('Nieprawidłowa czynność recepcji.')
+            if action=='open' and not available(self._snapshot().get('availability',{}),self.config.get('controller_id')):
+                raise ValueError('Manipulator niedostępny według harmonogramu.')
             if action=='open' and any(a['decision']=='pending' for a in self.attempts.values()):
                 raise ValueError('Najpierw zakończ trwającą próbę wejścia.')
             kind='reception_door_opened' if action=='open' else 'reception_security_called' if action=='security' else 'reception_intercom'
@@ -477,6 +510,8 @@ class ResilientDatabase:
             if record['decision']!='pending' or record['method'] not in ('pin','face_pin'):
                 raise ValueError('Start a new entry attempt.')
             settings=effective_settings(settings)
+            if not available(self._snapshot().get('availability',{}),self.config.get('controller_id')):
+                return self.finish_attempt(aid,Decision('denied','controller_unavailable'))
             try:
                 blocked=self.pin_guard.blocked()
             except OSError:
@@ -514,6 +549,8 @@ class ResilientDatabase:
             return result
 
     def record_event(self, kind, details, recipients=(), camera=None, *, already_logged=False, severity=None):
+        if 'security' in recipients:
+            details=self.security_details(details)
         record=dict(id=str(uuid.uuid4()),type='event',version=1,kind=kind,details=details,camera=camera,
             severity=severity or ('warning' if recipients else 'info'),recipients=list(recipients),created_at=utcnow())
         with self.lock:

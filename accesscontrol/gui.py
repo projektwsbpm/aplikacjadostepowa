@@ -22,6 +22,10 @@ from .calibration_report import load_threshold_proposal
 from .rules import validate_settings
 from .camera_modes import probe_capabilities, mode_text
 from .service import AccessService
+from .availability_view import AvailabilityView
+from .demo_storage import DemoDatabase, MemoryGuardStore
+from .pin_guard import PinGuard
+from .service_access import service_guard, pin_verifier, verify_service_pin, evidence
 from .input_guard import StartRequestGuard
 from .power import PowerMonitor, read_power_status
 from datetime import datetime, timezone
@@ -111,12 +115,20 @@ class MainWindow(W.QMainWindow):
         super().__init__()
         self.setWindowTitle(f'Face Access Control {__version__}')
         self.resize(1150,840)
+        self.demo_active=False
+        self.service_console_active=False
+        self.service_pin_prompt=False
+        self.service_errors=[]
+        self.service_error_index=0
+        self._space_pressed=False
+        self._space_long=False
+        self._service_guard=None
         self.config=load_config()
         if 'controller_id' not in self.config:
             self.config['controller_id']=str(uuid.uuid4())
             self.config['controller_name']=socket.gethostname()
-            if startup: save_config(self.config)
-        self.booting=startup
+            if startup and '--demo' not in sys.argv: self.persist_config(self.config)
+        self.booting=startup and '--demo' not in sys.argv
         self.boot_started=time.monotonic()
         self.session_started_at=datetime.now(timezone.utc).replace(tzinfo=None)
         self.boot_checks_done=False
@@ -182,6 +194,8 @@ class MainWindow(W.QMainWindow):
         self.reception_view=ReceptionView()
         self.reception_view.action.connect(self.reception_action)
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
+        self.availability_view=AvailabilityView(self)
+        self.availability_index=self.tabs.addTab(self.availability_view,'Dostępność')
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)
@@ -191,6 +205,12 @@ class MainWindow(W.QMainWindow):
         self.service_preview_timer.timeout.connect(self.update_service_preview)
         self.tabs.currentChanged.connect(self.update_role_preview)
         self.tabs.currentChanged.connect(lambda _:self.focus_pending_pin())
+        self.tabs.currentChanged.connect(self.on_controller_tab_changed)
+        self.space_timer=C.QTimer(self)
+        self.space_timer.setSingleShot(True)
+        self.space_timer.setInterval(5000)
+        self.space_timer.timeout.connect(self.long_space)
+        W.QApplication.instance().installEventFilter(self)
         self.setCentralWidget(central)
         self.setStyleSheet('''QWidget {font-size:13px;background:#17202d;color:#e2e8f0;} QMainWindow,QDialog {background:#17202d;color:#e2e8f0;}
             QLabel,QGroupBox,QCheckBox {color:#e2e8f0;} QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTableWidget,QTextEdit {
@@ -209,7 +229,9 @@ class MainWindow(W.QMainWindow):
         self.log(f'Uruchomiono Face Access Control {__version__}. Powiadomienia są symulowane.','technical')
         self.apply_permissions()
         self.tabs.setCurrentIndex(3)
-        if self.booting:
+        if '--demo' in sys.argv:
+            C.QTimer.singleShot(0,self.start_demo)
+        elif self.booting:
             C.QTimer.singleShot(0,self.begin_boot)
 
     @C.Slot(str,str)
@@ -225,6 +247,7 @@ class MainWindow(W.QMainWindow):
         def done(result):
             self.db=result['db']
             self.service=result['service']
+            self.configure_security_capture()
             self.devices=result['devices']
             if self.db:
                 self.settings=dict(self.db.cache['settings'])
@@ -249,11 +272,58 @@ class MainWindow(W.QMainWindow):
         if not self.service:
             self.display('Wymagana konfiguracja','#facc15')
 
+    def persist_config(self, config):
+        if not getattr(self,'demo_active',False): save_config(config)
+
+    def configure_security_capture(self):
+        if self.db and self.service:
+            service=self.service
+            self.db.set_security_capture(lambda:evidence(service.snapshots(self.settings)))
+
+    def start_demo(self):
+        if self.db is not None or self.busy or self.booting:return
+        self.demo_active=True
+        # No production credentials, service PIN, or identifiers enter the RAM backend.
+        cfg={k:v for k,v in self.config.items() if k not in ('server','database','username','trust_certificate','integrated','intercom_token','intercom_host','service_pin_verifier')}
+        cfg.update(service_console_enabled=False,extended_security_alerts=False,intercom_mode='off')
+        self.password.clear()
+        self.server.clear();self.database.clear();self.username.clear()
+        self.reception_lan.stop()
+        def work():
+            db=DemoDatabase(cfg,self.bus.health_event.emit)
+            try:devices=detect_devices()
+            except Exception:devices=[]
+            return db,devices
+        def done(result):
+            self.db, self.devices=result
+            self.config=dict(self.db.config)
+            self.service=AccessService(self.db,self.config)
+            self.configure_security_capture()
+            self._service_guard=PinGuard(MemoryGuardStore())
+            self.service_enabled.setChecked(False)
+            self.extended_alerts.setChecked(False)
+            self.bell_visible.setChecked(bool(self.config.get('doorbell_visible',True)))
+            self.service_pin_field.clear()
+            for key,field in self.simulation_fields.items():
+                with C.QSignalBlocker(field):field.setChecked(bool(self.config.get(key)))
+            for combo in (self.camera_a,self.camera_b):
+                combo.clear()
+                for device in self.devices:combo.addItem(device['name'],device['identifier'])
+            if len(self.devices)>1:self.camera_b.setCurrentIndex(1)
+            self.restore_cameras_pending=bool(cfg.get('cameras'))
+            self.mode_label.setText('DEMO — DANE WYŁĄCZNIE W RAM')
+            self.connection_label.setText('DEMO — bez SQL')
+            self.setWindowTitle(f'Face Access Control {__version__} — DEMO RAM')
+            self.terminal.clear();self.service_terminal.clear()
+            self.log('Uruchomiono odizolowane demo; osoby, wzorce, PIN-y, strefy i logi znikną po zamknięciu.','success')
+            self.refresh()
+        self.run(work,done)
+
     def change_simulation(self):
         if self.busy or (self.service and self.service.pending): return
         self.config.update({key:field.isChecked() for key,field in self.simulation_fields.items()})
         self.config['sd_capacity_mb']=self.sd_capacity.value()
-        save_config(self.config)
+        self.persist_config(self.config)
         if isinstance(self.db,ResilientDatabase):
             db=self.db;cfg=dict(self.config)
             def work():
@@ -281,7 +351,7 @@ class MainWindow(W.QMainWindow):
             try: return db.health()
             finally: self.health_busy=False
         def done(online):
-            self.connection_label.setText('SQL online' if online else 'SQL offline — karta SD')
+            self.connection_label.setText(('DEMO RAM' if online else 'DEMO RAM — symulacja offline') if self.demo_active else ('SQL online' if online else 'SQL offline — karta SD'))
             try:
                 status=db.card.status()
                 self.sd_status.setText(f"Karta SD: {status['percent']:.1f}% z {status['capacity']//(1024*1024)} MB | {db.card.root}")
@@ -328,6 +398,7 @@ class MainWindow(W.QMainWindow):
             self.busy=False
         if error:
             if self.db is None:
+                self.demo_active=False
                 self.connection_label.setText('Brak połączenia z bazą')
             message=error_text(error)
             if self.password.text():
@@ -350,7 +421,7 @@ class MainWindow(W.QMainWindow):
         self.apply_permissions()
 
     def log(self,message,kind='info',persist=True,*,service_event=None):
-        if persist: self.logger.info('%s %s',kind.upper(),message)
+        if persist and not getattr(self,'demo_active',False): self.logger.info('%s %s',kind.upper(),message)
         colors={'success':'#4ade80','error':'#f87171','info':'#facc15','technical':'#60a5fa'}
         terminals=[self.terminal]
         if service_event in SERVICE_EVENTS:
@@ -386,11 +457,6 @@ class MainWindow(W.QMainWindow):
         self.screen.clicked.connect(self.scan)
         self.scan_button=self.screen
         layout.addWidget(self.screen,0,C.Qt.AlignHCenter)
-        self.scan_shortcut=G.QShortcut(G.QKeySequence('Space'),panel)
-        self.scan_shortcut.setContext(C.Qt.WindowShortcut)
-        self.tabs.currentChanged.connect(lambda index:self.scan_shortcut.setEnabled(index==0))
-        self.scan_shortcut.setAutoRepeat(False)
-        self.scan_shortcut.activated.connect(self.scan)
         self.pin_panel=W.QWidget()
         self.pin_panel.setFixedWidth(280)
         pin_layout=W.QVBoxLayout(self.pin_panel)
@@ -411,6 +477,12 @@ class MainWindow(W.QMainWindow):
         pin_layout.addLayout(keys)
         layout.addWidget(self.pin_panel,0,C.Qt.AlignHCenter)
         self.pin_panel.hide()
+        self.service_navigation=W.QWidget()
+        service_buttons=W.QHBoxLayout(self.service_navigation)
+        for text,step in [('4 · Poprzedni',-1),('6 · Następny',1),('0 · Wyjście',0)]:
+            service_buttons.addWidget(button(text,lambda checked=False,n=step:self.navigate_service(n)))
+        layout.addWidget(self.service_navigation,0,C.Qt.AlignHCenter)
+        self.service_navigation.hide()
         self.cancel_button=button('Anuluj',self.cancel_attempt)
         self.cancel_button.setFixedWidth(280)
         layout.addWidget(self.cancel_button,0,C.Qt.AlignHCenter)
@@ -507,6 +579,10 @@ class MainWindow(W.QMainWindow):
         bar.addWidget(button('Połącz / sprawdź',self.connect_db))
         bar.addWidget(button('Inicjalizuj bazę',self.initialize_db))
         form.addRow(bar)
+        self.demo_button=button('Uruchom odizolowane DEMO bez SQL',self.start_demo)
+        form.addRow(self.demo_button)
+        demo_note=W.QLabel('Dane demonstracyjne są ulotne. Powrót do SQL wymaga ponownego uruchomienia programu.')
+        demo_note.setWordWrap(True);form.addRow(demo_note)
         body.addWidget(self.config_group)
         self.camera_group=W.QGroupBox('Kamery i lokalne modele rozpoznawania')
         form=W.QFormLayout(self.camera_group)
@@ -561,6 +637,21 @@ class MainWindow(W.QMainWindow):
         bell_buttons.addWidget(button('Odtwórz testowo',self.test_doorbell_sound))
         bell_form.addRow(bell_buttons)
         body.addWidget(self.doorbell_group)
+        self.service_config_group=W.QGroupBox('Serwis lokalny i alerty ochrony')
+        service_form=W.QFormLayout(self.service_config_group)
+        self.service_pin_field=secret();self.service_pin_field.setMaxLength(8)
+        self.service_pin_field.setValidator(G.QRegularExpressionValidator(C.QRegularExpression('[0-9]{0,8}')))
+        self.service_pin_field.setPlaceholderText('8 cyfr; puste = nie zmieniaj')
+        self.service_enabled=W.QCheckBox('Zezwalaj na uruchomienie trybu serwisowego przytrzymaniem spacji')
+        self.service_enabled.setChecked(bool(self.config.get('service_console_enabled',False)))
+        self.bell_visible=W.QCheckBox('Wyświetlaj dzwonek na manipulatorze')
+        self.bell_visible.setChecked(bool(self.config.get('doorbell_visible',True)))
+        self.extended_alerts=W.QCheckBox('Rozszerzone alerty ochrony ze zdjęciem (symulacja)')
+        self.extended_alerts.setChecked(bool(self.config.get('extended_security_alerts',False)))
+        service_form.addRow('Nowy PIN serwisowy',self.service_pin_field)
+        service_form.addRow(self.service_enabled);service_form.addRow(self.bell_visible);service_form.addRow(self.extended_alerts)
+        service_form.addRow(button('Zapisz ustawienia serwisu i ochrony',self.save_service_options))
+        body.addWidget(self.service_config_group)
         self.lan_group=W.QGroupBox('Recepcja i interkom — dwa komputery LAN')
         lan_form=W.QFormLayout(self.lan_group)
         self.lan_mode=choices([('Wyłączone (lokalne demo)','off'),('Komputer przy wejściu','controller'),
@@ -663,6 +754,11 @@ class MainWindow(W.QMainWindow):
         EventHistoryDialog(self.db,self.operator,self).exec()
 
     @property
+    def administrator_mode(self):
+        account=next((o for o in self.operator_list if o['id']==self.operator),None)
+        return bool(account and account.get('role_name')=='Administrator')
+
+    @property
     def service_mode(self):
         return 'service.mode' in self.permissions and 'diagnostics.view' not in self.permissions
 
@@ -675,7 +771,7 @@ class MainWindow(W.QMainWindow):
         terminal.verticalScrollBar().setValue(terminal.verticalScrollBar().maximum())
 
     def update_role_preview(self,*_):
-        preview=self.service_mode and self.tabs.currentIndex()==0
+        preview=(self.service_mode or self.service_console_active) and self.tabs.currentIndex()==0
         self.service_preview.setVisible(preview)
         if preview:
             self.service_preview_timer.start(100)
@@ -684,7 +780,7 @@ class MainWindow(W.QMainWindow):
             self.service_preview.render(())
 
     def update_service_preview(self):
-        if self.service_mode and self.tabs.currentIndex()==0:
+        if (self.service_mode or self.service_console_active) and self.tabs.currentIndex()==0:
             snapshots=self.service.snapshots(self.settings,copy_frame=False) if self.service else ()
             self.service_preview.render(snapshots)
 
@@ -717,11 +813,11 @@ class MainWindow(W.QMainWindow):
     def apply_permissions(self):
         bootstrap=self.db is None
         pending=bool(self.service and self.service.pending)
-        self.accounts.setEnabled(not self.busy and not pending)
+        self.accounts.setEnabled(not self.busy and not pending and not self.service_pin_prompt and not self.service_console_active)
         self.refresh_button.setEnabled(bool(self.db) and not self.busy)
-        self.scan_button.setEnabled(bool(self.db) and not self.booting)  # Count presses even while a scan/PIN is pending.
-        self.pin_panel.setEnabled(not self.busy and not self.service_mode)
-        self.cancel_button.setEnabled(bool(self.service and (pending or self.service.active_attempt or (self.service_mode and self.busy))))
+        self.scan_button.setEnabled(bool(self.db) and not self.booting and not self.service_pin_prompt and not self.service_console_active)  # Count presses even while a scan/PIN is pending.
+        self.pin_panel.setEnabled(not self.busy and (self.service_pin_prompt or not self.service_mode))
+        self.cancel_button.setEnabled(bool(self.service_pin_prompt or self.service_console_active or (self.service and (pending or self.service.active_attempt or (self.service_mode and self.busy)))))
         self.management.setEnabled(not self.busy)
         service_mode=self.service_mode
         restricted=service_mode or self.security_mode
@@ -730,7 +826,8 @@ class MainWindow(W.QMainWindow):
         configuration=not restricted and (bootstrap or 'settings.manage' in self.permissions)
         diagnostics=self.booting or bootstrap or (not self.security_mode and bool(self.permissions&{'diagnostics.view','service.mode'}))
         for index,visible in ((1,management),(2,configuration),(3,diagnostics),
-                              (self.security_index,'security.alerts' in self.permissions and not service_mode)):
+                              (self.security_index,'security.alerts' in self.permissions and not service_mode and not self.administrator_mode),
+                              (self.availability_index,not restricted and 'settings.manage' in self.permissions)):
             self.tabs.setTabVisible(index,visible)
             self.tabs.setTabEnabled(index,visible)
         self.update_reception()
@@ -744,10 +841,14 @@ class MainWindow(W.QMainWindow):
         self.people_table.setVisible('users.view' in self.permissions)
         self.history_table.setVisible('history.view' in self.permissions)
         allowed=(bootstrap or 'settings.manage' in self.permissions) and not self.busy and not pending
-        self.config_group.setEnabled(allowed)
+        self.config_group.setEnabled(allowed and not self.demo_active)
+        self.demo_button.setEnabled(allowed and bootstrap and not self.booting and not self.demo_active)
+        self.service_config_group.setEnabled(allowed and not bootstrap)
+        self.availability_view.setEnabled(allowed and not bootstrap and self.db.online)
+        self.doorbell_button.setVisible(bool(self.config.get('doorbell_visible',True)) and not self.service_console_active and not self.service_pin_prompt)
         self.camera_group.setEnabled(allowed)
         self.doorbell_group.setEnabled(allowed)
-        self.lan_group.setEnabled(allowed)
+        self.lan_group.setEnabled(allowed and not self.demo_active)
         offline=isinstance(self.db,ResilientDatabase) and not self.db.online
         self.settings_group.setEnabled(not bootstrap and allowed and not offline)
         self.simulation_group.setEnabled(allowed and not self.booting)
@@ -765,8 +866,8 @@ class MainWindow(W.QMainWindow):
         self.log_history_button.setEnabled(bool(self.db) and bool(self.permissions&{'diagnostics.view','service.mode'}) and not self.busy and not self.booting)
         self.terminal.setVisible(not service_mode and (self.booting or bootstrap or 'diagnostics.view' in self.permissions))
         self.service_terminal.setVisible(service_mode)
-        self.service_banner.setVisible(service_mode)
-        self.controller_hint.setText('Kliknij manipulator, aby wykonać skan testowy.' if service_mode else 'Symulowany kontroler ścienny')
+        self.service_banner.setVisible(service_mode or self.service_console_active)
+        self.controller_hint.setText('4 / 6 — błędy; 0 — wyjście' if self.service_console_active else 'Podaj PIN serwisowy' if self.service_pin_prompt else 'Kliknij manipulator, aby wykonać skan testowy.' if service_mode else 'Symulowany kontroler ścienny')
         self.connection_label.setVisible(not self.security_mode)
         self.battery_label.setVisible(not self.security_mode)
         self.mode_label.setVisible(not self.security_mode)
@@ -776,6 +877,131 @@ class MainWindow(W.QMainWindow):
         self.start_camera_button.setEnabled(bool(self.db) and allowed)
         if pending and not self.busy:
             C.QTimer.singleShot(0,self.focus_pending_pin)
+
+    def on_controller_tab_changed(self,index):
+        if index!=0 and hasattr(self,'space_timer'):
+            self.space_timer.stop();self._space_pressed=False;self._space_long=False
+            if self.service_pin_prompt or self.service_console_active:self.exit_service_console()
+        if index==getattr(self,'availability_index',-1):
+            C.QTimer.singleShot(0,self.availability_view.refresh)
+
+    def eventFilter(self,obj,event):
+        if not hasattr(self,'space_timer') or self.tabs.currentIndex()!=0 or W.QApplication.activeModalWidget() or not isinstance(obj,W.QWidget) or not (obj is self or self.isAncestorOf(obj)):
+            return super().eventFilter(obj,event)
+        kind=event.type()
+        if kind not in (C.QEvent.KeyPress,C.QEvent.KeyRelease):return super().eventFilter(obj,event)
+        key=event.key()
+        if self.service_console_active and key in (C.Qt.Key_4,C.Qt.Key_6,C.Qt.Key_0):
+            if kind==C.QEvent.KeyPress and not event.isAutoRepeat():self.navigate_service({C.Qt.Key_4:-1,C.Qt.Key_6:1,C.Qt.Key_0:0}[key])
+            return True
+        if key!=C.Qt.Key_Space:return super().eventFilter(obj,event)
+        if event.isAutoRepeat():return True
+        if kind==C.QEvent.KeyPress:
+            self._space_pressed=True;self._space_long=False;self.space_timer.start()
+        else:
+            was_pressed=self._space_pressed;long=self._space_long
+            self.space_timer.stop();self._space_pressed=False;self._space_long=False
+            if was_pressed and not long and not self.service_pin_prompt and not self.service_console_active:self.scan()
+        return True
+
+    def save_service_options(self):
+        if not self.db or 'settings.manage' not in self.permissions or self.busy:return
+        cfg=dict(self.config,service_console_enabled=self.service_enabled.isChecked(),doorbell_visible=self.bell_visible.isChecked(),extended_security_alerts=self.extended_alerts.isChecked())
+        pin=self.service_pin_field.text();self.service_pin_field.clear()
+        if cfg['service_console_enabled'] and not (pin or cfg.get('service_pin_verifier')):
+            warning(self,'Serwis','Najpierw ustaw PIN serwisowy.');return
+        db=self.db
+        def work():
+            if pin:cfg['service_pin_verifier']=pin_verifier(pin)
+            self.persist_config(cfg)
+            db.set_flags(cfg)
+            db.record_event('service_options_changed',{k:cfg[k] for k in ('service_console_enabled','doorbell_visible','extended_security_alerts')})
+            return cfg
+        def done(value):
+            self.config=value
+            if self.service:self.service.config=value
+            self.log('Zapisano ustawienia lokalnego trybu serwisowego i ochrony.','success')
+        self.run(work,done)
+
+    def service_health(self):
+        errors=[]
+        online=bool(self.db and self.db.online)
+        if not online:errors.append('SQL offline' if not self.demo_active else 'DEMO — symulacja offline')
+        if self.db:
+            for state in ('sd_unavailable','sd_full','sd_write_failed','controller_simulated_offline'):
+                if self.db.states.get(state):errors.append(label(state))
+        if not self.service:errors.append('Usługa rozpoznawania nieuruchomiona')
+        else:
+            if self.service.engine is None or self.service.antispoof is None:errors.append('Modele rozpoznawania niezaładowane')
+            snapshots=self.service.snapshots(self.settings,copy_frame=False)
+            expected=1 if self.config.get('single_camera_test') else 2
+            for i in range(expected):
+                item=snapshots[i] if i<len(snapshots) else None
+                if item is None:errors.append(f'Kamera {i+1}: nie skonfigurowano')
+                elif item.get('state')!='online' or item.get('frame') is None or item.get('image_issue') or item.get('mode_warning'):
+                    errors.append(item['device']['name']+': '+str(item.get('mode_warning') or label(item.get('image_issue') or ('camera_unavailable' if item.get('frame') is None else item['state']))))
+        if self.power_monitor.previous is False:errors.append('Zasilanie awaryjne — bateria')
+        return ('OFFLINE','#f87171',errors) if not online else ('ONLINE — USTERKI','#facc15',errors) if errors else ('ONLINE — SPRAWNY','#4ade80',errors)
+
+    def long_space(self):
+        self._space_long=True
+        if not self._space_pressed or self.booting or not self.isActiveWindow() or W.QApplication.activeModalWidget() or self.service_console_active or self.service_pin_prompt:return
+        if not self.config.get('service_console_enabled') or not self.config.get('service_pin_verifier'):
+            self.service_audit('service_console_disabled',('security',));return
+        if self.busy or (self.service and self.service.pending):return
+        status,color,_=self.service_health()
+        self.reset_timer.stop();self.service_pin_prompt=True
+        self.display(status+'\nPIN serwisowy',color);self.pin_input.clear();self.pin_panel.show();self.apply_permissions();self.pin_input.setFocus()
+
+    def service_audit(self,kind,recipients=()):
+        db=self.db
+        # Without a configured backend, there is no SQL/SD destination; keep a clear local diagnostic.
+        if not db:
+            self.log(label(kind)+' — brak magazynu zdarzeń; powiadomienie niezapisane','error');return
+        details={'controller_name':self.config.get('controller_name'),'zone_id':db._controller_zone(db.cache),'simulation':bool(recipients)}
+        def work():
+            db.record_event(kind,details,recipients,already_logged=True)
+        def done(_):
+            self.log(label(kind)+(' — rozszerzony alert (symulacja)' if recipients and self.config.get('extended_security_alerts') else ' — powiadomienie ochrony (symulacja)' if recipients else ''),'error' if recipients else 'info',service_event=kind)
+        self.run(work,done,exclusive=False)
+
+    def submit_service_pin(self):
+        if not self.service_pin_prompt or self.busy:return
+        pin=self.pin_input.text();self.pin_input.clear()
+        if self._service_guard is None:
+            self._service_guard=PinGuard(MemoryGuardStore()) if self.demo_active else service_guard(self.config['controller_id'])
+        guard=self._service_guard;encoded=self.config.get('service_pin_verifier');db=self.db
+        def work():
+            result=verify_service_pin(encoded,pin,guard)
+            kind={'accepted':'service_console_started','invalid':'service_pin_invalid','locked':'service_pin_limit','already_locked':'service_pin_locked'}[result]
+            if db:db.record_event(kind,{'controller_name':self.config.get('controller_name'),'zone_id':db._controller_zone(db.cache)},('security',) if result=='locked' else (),already_logged=True)
+            elif result=='accepted':raise OSError('Brak magazynu zdarzeń trybu serwisowego.')
+            return result,kind
+        def done(value):
+            result,kind=value
+            if not self.service_pin_prompt:return
+            self.log(label(kind),'info' if result=='accepted' else 'error',service_event=kind)
+            if result!='accepted':
+                self.display('PIN serwisowy zablokowany' if result in ('locked','already_locked') else 'Niepoprawny PIN serwisowy','#f87171')
+                return
+            self.service_pin_prompt=False;self.service_console_active=True;self.pin_panel.hide();self.service_navigation.show();self.service_error_index=0;self.navigate_service(None)
+        self.run(work,done)
+
+    def navigate_service(self,step):
+        if not self.service_console_active:return
+        if step==0:self.exit_service_console();return
+        status,color,errors=self.service_health();self.service_errors=errors
+        if errors:
+            self.service_error_index=(self.service_error_index+(step or 0))%len(errors)
+            self.display(f'{self.service_error_index+1}/{len(errors)} · '+errors[self.service_error_index],color)
+        else:self.display(status,color)
+        self.apply_permissions()
+
+    def exit_service_console(self):
+        active=self.service_console_active
+        self.service_console_active=False;self.service_pin_prompt=False;self.pin_input.clear();self.pin_panel.hide();self.service_navigation.hide()
+        if active:self.service_audit('service_console_exited')
+        self.reset_controller();self.apply_permissions()
 
     def focus_pending_pin(self):
         if (not self.busy and self.service and self.service.pending and
@@ -797,7 +1023,7 @@ class MainWindow(W.QMainWindow):
             reference=sound_reference(value) if value else DEFAULT_DOORBELL_SOUND
             if reference and sound_path(reference).exists():validate_sound(reference)
             config=dict(self.config,doorbell_sound_path=reference)
-            save_config(config)
+            self.persist_config(config)
             self.config=config
             self.doorbell_path.setText(reference)
             message='Zapisano dźwięk dzwonka manipulatora.'
@@ -815,6 +1041,7 @@ class MainWindow(W.QMainWindow):
             warning(self,'Dźwięk dzwonka',str(exc))
 
     def start_reception_lan(self):
+        if self.demo_active:return  # No RAM-demo data are transmitted to real terminals.
         if 'settings.manage' not in self.permissions and self.db is not None:
             return
         mode=self.lan_mode.currentData()
@@ -827,7 +1054,7 @@ class MainWindow(W.QMainWindow):
             cfg=dict(self.config,intercom_mode=mode,intercom_host=host,
                      intercom_port=self.lan_port.value(),intercom_token=token,
                      intercom_echo_guard=self.echo_guard.isChecked())
-            save_config(cfg)
+            self.persist_config(cfg)
             self.config=cfg
             self.reception_lan.start(mode,host,self.lan_port.value(),token)
             self.lan_status.setText('Uruchamianie połączenia…' if mode!='off' else 'Połączenie wyłączone')
@@ -842,7 +1069,7 @@ class MainWindow(W.QMainWindow):
     def update_reception(self):
         self.reception_lan.pump()
         state=self.reception_lan.state()
-        visible=state['enabled'] and 'reception.control' in self.permissions
+        visible=state['enabled'] and 'reception.control' in self.permissions and not self.administrator_mode
         self.tabs.setTabVisible(self.reception_index,visible)
         self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
@@ -857,6 +1084,7 @@ class MainWindow(W.QMainWindow):
             self.reception_view.preview.render(())
 
     def reception_action(self,action):
+        if self.administrator_mode:return
         if action=='intercom' and not (self.reception_lan.link and self.reception_lan.link.connected):
             warning(self,'Interkom','Najpierw połącz dwa komputery w konfiguracji interkomu LAN.')
             return
@@ -872,7 +1100,7 @@ class MainWindow(W.QMainWindow):
         db,op,call_id=self.db,self.operator,state['call']['id']
         def done(result):
             if result=='security':
-                self.log('Wezwano ochronę — powiadomienie symulowane.','info')
+                self.log('Wezwano ochronę — '+('wysłano rozszerzony alert (symulacja).' if self.config.get('extended_security_alerts') else 'powiadomienie symulowane.'),'info')
             if result=='open':
                 self.display('Drzwi otwarte\nprzez recepcję (symulacja)','#4ade80')
                 self.reset_timer.start(int(self.settings['message_display_seconds']*1000))
@@ -880,6 +1108,7 @@ class MainWindow(W.QMainWindow):
         self.run(lambda:db.reception_action(op,call_id,action),done)
 
     def ring_doorbell(self):
+        if not self.config.get('doorbell_visible',True) or self.service_console_active or self.service_pin_prompt:return
         path=self.config.get('doorbell_sound_path','')
         session=self.reception_lan.peer_bell_session
         epoch=self.reception_lan.epoch
@@ -906,6 +1135,7 @@ class MainWindow(W.QMainWindow):
                     trust_certificate=self.trust.isChecked())
 
     def connect_db(self,initialize=False):
+        if self.demo_active:return  # Never migrate RAM data into a real database.
         if self.busy or self.health_busy or self.camera_log_busy or self.power_log_busy:
             self.log('Połączenie SQL: poczekaj na zakończenie trwającej operacji.','info')
             return
@@ -936,9 +1166,10 @@ class MainWindow(W.QMainWindow):
             self.db=database
             self.config=cfg
             self.service=AccessService(database,cfg)
+            self.configure_security_capture()
             self.restore_cameras_pending=bool(cfg.get('cameras'))
             self.mode_label.clear()
-            save_config(cfg)
+            self.persist_config(cfg)
             if self.remember.isChecked() and not cfg['integrated']:
                 try:
                     store_password(cfg,self.password.text())
@@ -1321,7 +1552,7 @@ class MainWindow(W.QMainWindow):
                 # Boot uses registered devices; keep their preferences in sync.
                 for saved in self.config.get('cameras',[]):
                     if saved['identifier']==device['identifier']:saved['capture']=dict(selected)
-                save_config(self.config)
+                self.persist_config(self.config)
                 self.update_camera_profile_labels()
                 self.log('Zapisano wybór trybu kamery '+device['name']+': '+mode_text(selected['mode'])+'. Zastosuj przyciskiem uruchamiania kamer.','info')
             dialog.deleteLater()
@@ -1340,10 +1571,10 @@ class MainWindow(W.QMainWindow):
             self.config.update(self.config_values())
             self.config['cameras']=registered
             self.config['single_camera_test']=single
-            save_config(self.config)
+            self.persist_config(self.config)
             self.service.config=self.config
             self.service.start_cameras(registered)
-            self.mode_label.setText('TRYB TESTOWY — JEDNA KAMERA' if single else '')
+            self.mode_label.setText('DEMO — DANE WYŁĄCZNIE W RAM' if self.demo_active else 'TRYB TESTOWY — JEDNA KAMERA' if single else '')
             self.log('Tryb testowy: uruchomiono jedną kamerę.' if single else 'Uruchomiono obie kamery.','info')
         self.run(lambda:db.register_cameras(op,devices),done)
 
@@ -1352,7 +1583,7 @@ class MainWindow(W.QMainWindow):
             W.QMessageBox.information(self,'Modele','Najpierw połącz się z zainicjalizowaną bazą.')
             return
         self.config.update(self.config_values())
-        save_config(self.config)
+        self.persist_config(self.config)
         self.service.config=self.config
         self.run(self.service.load_models,lambda identifier:self.log('Wczytano modele: '+identifier,'success'))
 
@@ -1427,6 +1658,7 @@ class MainWindow(W.QMainWindow):
         self.screen.set_status(message,color)
 
     def reset_controller(self):
+        if getattr(self,'service_pin_prompt',False) or getattr(self,'service_console_active',False):return
         if not self.busy and not (self.service and self.service.pending):
             if self.service_mode:
                 self.display('Skan testowy','#facc15')
@@ -1434,6 +1666,7 @@ class MainWindow(W.QMainWindow):
                 self.display('Naciśnij, aby rozpocząć\nlub użyj spacji','#94a3b8')
 
     def scan(self):
+        if self.service_console_active or self.service_pin_prompt:return
         if self.booting or not self.service or not self.db or W.QApplication.activeModalWidget():
             return
         if self.service_mode:
@@ -1447,13 +1680,13 @@ class MainWindow(W.QMainWindow):
             db=self.db
             self.log('Wykryto wielokrotne uruchamianie logowania.','error')
             self.run(db.record_start_spam,
-                     lambda _: self.log('Wykryto wielokrotne uruchamianie logowania — powiadomiono ochronę (symulacja).','error'),
+                     lambda _: self.log('Wykryto wielokrotne uruchamianie logowania — '+('wysłano rozszerzony alert ochrony (symulacja).' if self.config.get('extended_security_alerts') else 'powiadomiono ochronę (symulacja).'),'error'),
                      exclusive=False)
         if self.busy or self.service.pending:
             return
         self.reset_timer.stop()
         self.display('Skanowanie…','#60a5fa')
-        self.run(lambda:self.service.scan(self.bus.scan_event.emit),self.show_result)
+        self.run(lambda:self.db.scan_if_available(lambda:self.service.scan(self.bus.scan_event.emit)),self.show_result)
         self.cancel_button.setEnabled(True)
 
     def show_service_result(self, failures):
@@ -1487,6 +1720,8 @@ class MainWindow(W.QMainWindow):
             # Focus is restored after permissions/refresh re-enable the PIN panel.
         elif outcome=='retry' and reason in ('face_too_close','face_blurred'):
             self.display('Odsuń się od kamery' if reason=='face_too_close' else 'Obraz nieostry\nSpróbuj ponownie','#facc15')
+        elif reason=='controller_unavailable':
+            self.display('Manipulator niedostępny\nwedług harmonogramu','#facc15')
         elif outcome=='granted':
             self.display('Przyznano dostęp','#4ade80')
         else:
@@ -1498,6 +1733,8 @@ class MainWindow(W.QMainWindow):
         self.refresh()
 
     def submit_pin(self):
+        if self.service_pin_prompt:
+            self.submit_service_pin();return
         if self.busy or not self.service or not self.service.pending:
             return
         pin=self.pin_input.text()
@@ -1505,6 +1742,8 @@ class MainWindow(W.QMainWindow):
         self.run(lambda:self.service.submit_pin(pin),self.show_result)
 
     def cancel_attempt(self):
+        if self.service_pin_prompt or self.service_console_active:
+            self.exit_service_console();return
         if not self.service:
             return
         if self.busy:
@@ -1593,6 +1832,8 @@ class MainWindow(W.QMainWindow):
             self.run(lambda:self.service.cancel_pending('application_closed'),lambda _:self.close())
             event.ignore()
             return
+        if self.service_console_active or self.service_pin_prompt:self.exit_service_console()
+        W.QApplication.instance().removeEventFilter(self)
         self.reception_lan.stop()
         if self.service:
             self.service.stop_cameras()

@@ -12,11 +12,11 @@
   },
   "accesscontrol/database.py": {
     "original_git_blob_sha1": "82028ee158d112554c994e9a61d4109d13e0caca",
-    "replacement_sha256": "8b9c0156c98fe9b9f3a5a37dfcb545acad5102a08fefaca97e7dfe4397c254ea"
+    "replacement_sha256": "b6dad895935e29c2f043473a2973e6a261fb6c0dec8d5ae0413b3999b7deacab"
   },
   "accesscontrol/demo_roles.py": {
     "original_git_blob_sha1": "8f963bb6dfd94a45effed71e4d4ce383069e9214",
-    "replacement_sha256": "58db6face2522d7240cd348884dfe7e323ab3fa7a698c9499489216e9d472845"
+    "replacement_sha256": "48b0fe6e9129d9ba2aa02da87ebafefa79d5b252287fad9344659048eb87bb68"
   },
   "accesscontrol/reception_lan.py": {
     "original_git_blob_sha1": "e4053c6c68d4aa4bdae8869794fea01eddf1d2bc",
@@ -24,11 +24,11 @@
   },
   "accesscontrol/role_views.py": {
     "original_git_blob_sha1": "67125b85541056bec650d86a6f0e011f47879dd1",
-    "replacement_sha256": "a302dbd5ec346e380991a2822a83b5ef66f3f6e16f5192fc8f176e664b0d599c"
+    "replacement_sha256": "24254d09f2290b78f5e8a3a6c7f88878a749fa436485ec6d6d538f8ba25a5e02"
   },
   "accesscontrol/gui.py": {
     "original_git_blob_sha1": "d597d0bdd6294a286c69a4f0b7e8e179e50189b3",
-    "replacement_sha256": "d14e12a6d8db8d06d244a7a90e928ca76c3ffcaa46340631edf8340318a244e7"
+    "replacement_sha256": "a13771c350873c2a4aef1894f041979b0833c579183d65f1545c04158170836a"
   },
   "accesscontrol/rules.py": {
     "original_git_blob_sha1": "32901c29480426fd02852acd69a9b2d57444adaf",
@@ -40,11 +40,11 @@
   },
   "accesscontrol/polish.py": {
     "original_git_blob_sha1": "4a8efce9520e612c16149b63f9fad0ffc274bf07",
-    "replacement_sha256": "3b28251d50a140e770c6a3b65a848c45191d8122a1d8fab3e075d5a88ba32f98"
+    "replacement_sha256": "19d9c687c957201954c95784e341a188782ebc3b00b1a36cc5ca81aa56258c9a"
   },
   "accesscontrol/resilient.py": {
     "original_git_blob_sha1": "f8b0f3422606196295f6e0840d2657c69ecb841b",
-    "replacement_sha256": "097cbd580c700e6a05a33810c0c987dac0fe216f0cd04dddc9bffac3de7ec42b"
+    "replacement_sha256": "91bfee1e0e9458b4e6dc85b92ffc7a14923a58c1c583eb8dcc22b799ec19a2d3"
   },
   "tests/test_pin_guard.py": {
     "replacement_sha256": "4605ff5f0ebb9096a5faf06cab1d5dab16bb9b1adfed5f9e15300e8e9d2d8b2b"
@@ -52,5 +52,43 @@
   "tests/test_power.py": {
     "replacement_sha256": "4b40d3f4a67a6b598fb56fc0a94e30b1074608730c3cbb32ba73f087086416e5",
     "original_git_blob_sha1": "053a94dfbd27c6a0749260b4d972058890b75660"
+  },
+  "accesscontrol/__init__.py": {
+    "original_git_blob_sha1": "cba446807d18a9be3bb92767135e4341488b9cbc",
+    "replacement_sha256": "fb1cc71eb743e73f2a5cdd2b8ac659541d70e373f40012907446b7044b8d90bd"
+  },
+  "tests/test_input_guard.py": {
+    "original_git_blob_sha1": "2d235a8242d9e291d5e4024aee30e1a52b66d6fb",
+    "replacement_sha256": "0bb1d549faadba1bdac60ced6383c965e7c239122865b59ba1c0c751a312b8e9"
+  },
+  "RECOVERY_README.md": {
+    "replacement_sha256": "1081a1d01118485daddf483c7cfe654a51e454b6f309ca714ead5809a232afb4"
+  },
+  "accesscontrol/availability.py": {
+    "replacement_sha256": "02e64b3a184481aba0ff12e5f3f74277ae0849751cb31c5bc704737d30b0f82f"
+  },
+  "accesscontrol/availability_view.py": {
+    "replacement_sha256": "2abaad2bea7d66b7983412c47d068d76b8e1c458d5416cab85ddcffa1194220f"
+  },
+  "accesscontrol/demo_storage.py": {
+    "replacement_sha256": "8818f62ef7c851666d0d7db85b53854976502d9b51174ebb1b06c8a4c83862a5"
+  },
+  "accesscontrol/service_access.py": {
+    "replacement_sha256": "1ac9652e23b7c61c53dd10dce13e01490229746a5ee55b0f373c1084c09233b3"
+  },
+  "sql/009_availability.sql": {
+    "replacement_sha256": "40815114ee2c7bc8b53bf3e673ffbfc276b2614386f51464448be6efce349997"
+  },
+  "tests/test_availability.py": {
+    "replacement_sha256": "c108e2fa6a6a25f5369a1f113ffe92a17b636642f14efd7f7e8d9d186118f00e"
+  },
+  "tests/test_backlog_gui.py": {
+    "replacement_sha256": "d86615f99ea4a5e30124e1ca5e14ff02fddfaf185133d1be23c7d609693cc8bd"
+  },
+  "tests/test_demo_storage.py": {
+    "replacement_sha256": "083e43a99442b1168cb30642955209da27a198ae2f0119cef289491656dbac77"
+  },
+  "tests/test_service_access.py": {
+    "replacement_sha256": "78c70382ca99ea0e6263b6e1e7306ff4c5e22b2c06c680b2665327a46c056c55"
   }
 }

@@ -156,6 +156,21 @@ ERRORS = {
     'Invalid face embedding':'Niepoprawny wzorzec twarzy',
 }
 
+LABELS.update({
+    'controller_unavailable':'Manipulator niedostępny według harmonogramu',
+    'availability_changed':'Zmieniono harmonogram dostępności',
+    'service_console_started':'Uruchomiono tryb serwisowy PIN-em',
+    'service_console_exited':'Zakończono tryb serwisowy',
+    'service_options_changed':'Zmieniono konfigurację trybu serwisowego i ochrony',
+    'service_pin_locked':'PIN serwisowy nadal zablokowany',
+    'service_console_disabled':'Próba uruchomienia wyłączonego trybu serwisowego — alert ochrony',
+    'service_pin_invalid':'Niepoprawny PIN serwisowy',
+    'service_pin_limit':'Osiągnięto limit prób PIN-u serwisowego — alert ochrony',
+    'extended_alert':'Alert rozszerzony (symulacja)',
+    'photo_status':'Zdjęcie', 'captured':'dołączono',
+})
+
+
 def label(value):
     return LABELS.get(str(value),str(value))
 
@@ -172,7 +187,7 @@ def details_text(value):
             return (f"Manipulator {value['controller_name']} przypisano do strefy {zone_title(value['zone_id'],{value['zone_id']:value['zone_name']} if value.get('zone_name') else None)}. "
                     f"Poprzednia strefa: {zone_title(value['previous_zone_id'],{value['previous_zone_id']:value['previous_zone_name']} if value.get('previous_zone_name') else None)}. "
                     f"Zmiany dokonał: {value['operator_name']} ({value['operator_login']}).")
-        return '; '.join(f'{label(k)}: {details_text(v)}' for k,v in value.items())
+        return '; '.join(f'{label(k)}: {details_text(v)}' for k,v in value.items() if k!='photo_jpeg_b64')
     if isinstance(value,list):
         return ', '.join(details_text(v) for v in value)
     if isinstance(value,bool):

@@ -25,17 +25,19 @@ def test_spam_window_deduplication_and_quiet_rearm():
 
 def test_button_and_space_count_while_busy_without_new_scan(tmp_path,monkeypatch):
     from types import SimpleNamespace
-    from PySide6 import QtWidgets as W,QtCore as C
+    from PySide6 import QtWidgets as W,QtCore as C,QtTest as T
     from accesscontrol import gui
     monkeypatch.setattr(gui,'APP_DIR',tmp_path)
     monkeypatch.setattr(gui,'load_config',lambda:{})
     app=W.QApplication.instance() or W.QApplication([])
     window=gui.MainWindow()
+    window.timer.stop()
     alerts=[]
     window.db=SimpleNamespace(record_start_spam=lambda:alerts.append(1))
     window.service=SimpleNamespace(pending=None,active_attempt=1,cameras=[],stop_cameras=lambda:None)
     window.busy=True
     window.apply_permissions()
+    window.tabs.setCurrentIndex(0)
     def run(work,success=None,exclusive=True):
         assert exclusive is False
         result=work()
@@ -43,7 +45,9 @@ def test_button_and_space_count_while_busy_without_new_scan(tmp_path,monkeypatch
     monkeypatch.setattr(window,'run',run)
     before=window.screen.text()
     for i in range(10):
-        if i%2: window.scan_shortcut.activated.emit()
+        if i%2:
+            T.QTest.keyPress(window.screen,C.Qt.Key_Space)
+            T.QTest.keyRelease(window.screen,C.Qt.Key_Space)
         else: window.scan_button.click()
     assert alerts==[1]
     assert window.screen.text()==before

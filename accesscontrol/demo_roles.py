@@ -11,9 +11,9 @@ SERVICE_EVENTS = (
     'offline_storage_90', 'offline_storage_90_restored', 'sd_write_failed',
     'sd_write_failed_restored', 'emergency_power', 'primary_power_restored',
     'battery_monitoring','battery_critical',
-    'controller_offline', 'controller_restored',
+    'controller_offline', 'controller_restored', 'service_console_started', 'service_console_exited',
 )
-SECURITY_ALERTS = ('login_start_spam', 'pin_failure_limit', 'zone_access_alert', 'reception_door_opened', 'reception_security_called')
+SECURITY_ALERTS = ('login_start_spam', 'pin_failure_limit', 'zone_access_alert', 'reception_door_opened', 'reception_security_called', 'service_console_disabled', 'service_pin_limit')
 ACCESS_RESULTS = {
     'granted': 'Dopuszczono',
     'conditional': 'Dopuszczono warunkowo',

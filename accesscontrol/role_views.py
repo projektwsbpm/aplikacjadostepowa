@@ -1,4 +1,6 @@
 """Role-specific widgets for the demonstration controller."""
+import base64
+import json
 import cv2
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from .demo_roles import ACCESS_RESULTS, access_result, local_stamp
@@ -84,6 +86,9 @@ class SecurityView(W.QWidget):
         self.confirm.clicked.connect(self.confirm_alert)
         self.confirm.setEnabled(False)
         layout.addWidget(self.confirm)
+        self.show_evidence=W.QPushButton('Wyświetl zdjęcie z rozszerzonego alertu')
+        self.show_evidence.setEnabled(False);self.show_evidence.clicked.connect(self.open_evidence)
+        layout.addWidget(self.show_evidence)
         self.alert_table.itemSelectionChanged.connect(self.update_confirmation)
         self.result_filter.currentIndexChanged.connect(self.render_attempts)
         self.zone_filter.currentIndexChanged.connect(self.render_attempts)
@@ -128,7 +133,7 @@ class SecurityView(W.QWidget):
         self.render_attempts()
         self.alert_table.clearSelection()
         self.show_rows(self.alert_table,[
-            (local_stamp(alert['created_at']),label(alert['event_type']),alert.get('controller_name') or 'Nieustalony',
+            (local_stamp(alert['created_at']),label(alert['event_type'])+(' · rozszerzony' if self.alert_details(alert).get('extended_alert') else ''),alert.get('controller_name') or 'Nieustalony',
              self.zone_label(alert.get('zone_id')),
              f"{alert['acknowledged_by']} — {local_stamp(alert['acknowledged_at'])}"
              if alert['acknowledged_at'] else 'Nowy')
@@ -157,8 +162,32 @@ class SecurityView(W.QWidget):
         indexes=self.alert_table.selectionModel().selectedRows()
         return self.alerts[indexes[0].row()] if indexes and indexes[0].row()<len(self.alerts) else None
 
+    @staticmethod
+    def alert_details(alert):
+        try:
+            data=alert.get('details_json') or {}
+            return json.loads(data) if isinstance(data,str) else data
+        except (TypeError,ValueError):return {}
+
+    def open_evidence(self):
+        alert=self.selected_alert()
+        if not alert:return
+        details=self.alert_details(alert)
+        try:
+            photo=base64.b64decode(details['photo_jpeg_b64'],validate=True)
+            if len(photo)>160_000:raise ValueError('Zdjęcie przekracza limit.')
+            pix=G.QPixmap();ok=pix.loadFromData(photo,'JPEG')
+            if not ok:raise ValueError('Nieprawidłowe zdjęcie.')
+        except (TypeError,ValueError,KeyError):
+            W.QMessageBox.information(self,'Alert rozszerzony','Zdjęcie jest niedostępne.');return
+        dialog=W.QDialog(self);dialog.setWindowTitle('Rozszerzony alert — zdjęcie (symulacja)')
+        layout=W.QVBoxLayout(dialog);view=W.QLabel();view.setPixmap(G.QPixmap.fromImage(pix.toImage().mirrored(True,False)))
+        layout.addWidget(view);dialog.exec()
+
     def update_confirmation(self):
         alert=self.selected_alert()
+        details=self.alert_details(alert) if alert else {}
+        self.show_evidence.setEnabled(bool(details.get('photo_jpeg_b64')))
         self.confirm.setEnabled(bool(self.writable and alert and alert['id'] is not None and not alert['acknowledged_at']))
 
     def confirm_alert(self):

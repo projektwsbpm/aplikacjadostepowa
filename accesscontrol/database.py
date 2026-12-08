@@ -10,6 +10,8 @@ from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLA
 from .power import power_event_details, POWER_EVENTS
 from .demo_roles import SERVICE_EVENTS, SECURITY_ALERTS
 from .face_conflicts import check_face_conflicts, name_key
+from .availability import available, key as availability_key, validate_policy
+from .service_access import expanded_alert
 from .rules import HASHER, validate_pin, verify_pin, validate_settings
 
 
@@ -172,6 +174,7 @@ class Database:
     @staticmethod
     def seed_zone_permissions(cur):
         cur.execute(resource_path('sql/008_custom_zones.sql').read_text(encoding='utf-8'))
+        cur.execute(resource_path('sql/009_availability.sql').read_text(encoding='utf-8'))
         for code in ('users.zones','controllers.zones','zones.manage'):
             cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)',code,code,PERMISSIONS[code])
             cur.execute("INSERT dbo.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM dbo.roles r CROSS JOIN dbo.permissions p WHERE r.is_builtin=1 AND r.name='Administrator' AND p.code=? AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions rp WHERE rp.role_id=r.id AND rp.permission_id=p.id)",code)
@@ -223,6 +226,39 @@ class Database:
                     suffix+=1
                     candidate=f'{login}-{suffix}'
                 cur.execute('INSERT dbo.operators(login,display_name,role_id) VALUES (?,?,?)',candidate,title,role_id)
+
+    @staticmethod
+    def read_availability(cur):
+        return {r[0]:json.loads(r[1]) for r in cur.execute('SELECT controller_key,policy_json FROM dbo.controller_availability')}
+
+    def availability_policies(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'settings.manage')
+            return self.read_availability(cur)
+
+    def availability_controllers(self, operator):
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'settings.manage')
+            return rows(cur.execute('SELECT CONVERT(varchar(36),controller_id) AS controller_id,name FROM dbo.controller_heartbeats ORDER BY name'))
+
+    def save_availability(self, operator, controllers, policy):
+        targets={availability_key(c) for c in controllers}
+        if not targets or ('*' in targets and len(targets)>1):
+            raise ValueError('Wybierz wszystkie lub konkretne manipulatory.')
+        clean=validate_policy(policy) if policy is not None else None
+        with self.transaction() as cur:
+            self.authorize(cur,operator,'settings.manage')
+            self.lock(cur,'FaceAccessControl.Credentials')
+            for target in targets:
+                if target!='*' and not cur.execute('SELECT 1 FROM dbo.controller_heartbeats WHERE controller_id=?',target).fetchone():
+                    raise ValueError('Nieznany manipulator.')
+            # Applying a global policy replaces prior individual policies, as explicitly requested.
+            if '*' in targets: cur.execute('DELETE dbo.controller_availability')
+            for target in targets:
+                cur.execute('DELETE dbo.controller_availability WHERE controller_key=?',target)
+                if clean is not None:
+                    cur.execute('INSERT dbo.controller_availability(controller_key,policy_json) VALUES (?,?)',target,json.dumps(clean))
+            self.event(cur,'availability_changed',{'controllers':sorted(targets),'policy':clean},operator)
 
     def zones(self):
         return self.read('SELECT id,name FROM dbo.access_zones ORDER BY id')
@@ -562,7 +598,7 @@ class Database:
             marks=','.join('?' for _ in SECURITY_ALERTS)
             return rows(cur.execute(f"""SELECT TOP (500) e.id,e.created_at,e.event_type,
                 COALESCE(a.zone_id,TRY_CONVERT(int,JSON_VALUE(e.details_json,'$.zone_id'))) AS zone_id,
-                COALESCE(c.name,JSON_VALUE(e.details_json,'$.controller_name')) AS controller_name,
+                COALESCE(c.name,JSON_VALUE(e.details_json,'$.controller_name')) AS controller_name,e.details_json,
                 ack.acknowledged_at,o.display_name AS acknowledged_by
                 FROM dbo.system_events e
                 LEFT JOIN dbo.access_attempts a ON a.id=e.access_attempt_id
@@ -572,6 +608,9 @@ class Database:
                 WHERE e.event_type IN ({marks}) AND EXISTS (SELECT 1 FROM dbo.notifications n
                     WHERE n.event_id=e.id AND n.recipient_type='security')
                 ORDER BY e.created_at DESC,e.id DESC""",*SECURITY_ALERTS))
+
+    def security_details(self, details):
+        return expanded_alert(details, bool(self.config.get('extended_security_alerts')),getattr(self,'capture_security_photo',None))
 
     def acknowledge_security_alert(self, operator, event_id):
         with self.transaction() as cur:
@@ -642,8 +681,9 @@ class Database:
                 WHERE e.event_type='pin_failure_limit' AND TRY_CONVERT(int,JSON_VALUE(e.details_json,'$.block_seconds'))>0 AND '''+scope+
                 ' ORDER BY e.created_at DESC,e.id DESC',controller,controller).fetchone()
             locked=bool(last_block and last_block[1])
+            closed=controller is not None and not available(self.read_availability(cur),controller)
             match=None
-            if not locked and re.fullmatch(r'[0-9]{4,8}',pin):
+            if not locked and not closed and re.fullmatch(r'[0-9]{4,8}',pin):
                 credentials=cur.execute('''SELECT c.user_id,c.pin_verifier,u.status FROM dbo.user_credentials c
                     JOIN dbo.users u ON u.id=c.user_id WHERE u.status<>'deleted' ''').fetchall()
                 for uid,encoded,status in credentials:
@@ -658,7 +698,7 @@ class Database:
             uid=expected if method=='face_pin' else (match[0] if match else None)
             if match and match[0] in candidates:
                 uid = match[0]
-            reason='pin_locked' if locked else ('pin_match' if granted else ('blocked_person' if match and match[1]!='active' else 'invalid_pin'))
+            reason='controller_unavailable' if closed else 'pin_locked' if locked else ('pin_match' if granted else ('blocked_person' if match and match[1]!='active' else 'invalid_pin'))
             outcome='granted' if granted else 'denied'
             cur.execute('UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,finished_at=SYSUTCDATETIME() WHERE id=?',outcome,reason,uid,aid)
             recipients=('administrator',) if granted and prior=='camera_check_pin' else ()
@@ -671,7 +711,7 @@ class Database:
                     -int(settings['pin_failure_window_seconds']),last_block[0] if last_block else None,
                     last_block[0] if last_block else None,controller,controller).fetchval()
                 if failures>=int(settings['pin_failure_limit']):
-                    self.event(cur,'pin_failure_limit',{'failures':failures,'block_seconds':settings['pin_block_seconds']},attempt=aid,severity='error',recipients=('security',))
+                    self.event(cur,'pin_failure_limit',self.security_details({'failures':failures,'block_seconds':settings['pin_block_seconds']}),attempt=aid,severity='error',recipients=('security',))
             return outcome,reason
 
     def record_power_event(self, kind, observed_at, percent=None, simulated=False):
@@ -681,12 +721,12 @@ class Database:
 
     def record_start_spam(self):
         with self.transaction() as cur:
-            self.event(cur,'login_start_spam',{'presses':5,'window_seconds':10,'quiet_seconds':30},
+            self.event(cur,'login_start_spam',self.security_details({'presses':5,'window_seconds':10,'quiet_seconds':30}),
                        severity='warning',recipients=('security',))
 
     def camera_event(self, camera, kind, details, recipients=()):
         with self.transaction() as cur:
-            self.event(cur,kind,details,camera=camera,severity='warning' if recipients else 'info',recipients=recipients)
+            self.event(cur,kind,self.security_details(details) if 'security' in recipients else details,camera=camera,severity='warning' if recipients else 'info',recipients=recipients)
 
     def expire_stale_attempts(self):
         with self.transaction() as cur:
@@ -739,7 +779,7 @@ class Database:
             for template in templates:
                 template['embedding']=base64.b64encode(bytes(template['embedding'])).decode('ascii')
             current_settings=effective_settings(json.loads(settings[1]))
-            return dict(revision=settings[0],settings=current_settings,
+            return dict(revision=settings[0],settings=current_settings,availability=self.read_availability(cur),
                 users=rows(cur.execute("SELECT u.id,u.first_name,u.last_name,u.status,c.pin_verifier FROM dbo.users u LEFT JOIN dbo.user_credentials c ON c.user_id=u.id WHERE u.status<>'deleted'")),
                 zones=rows(cur.execute('SELECT id,name FROM dbo.access_zones ORDER BY id')),
                 user_zones=rows(cur.execute('SELECT user_id,zone_id FROM dbo.user_zones')),
@@ -787,6 +827,8 @@ class Database:
                     encoded=cur.execute('SELECT pin_verifier FROM dbo.user_credentials WHERE user_id=?',uid).fetchval()
                     if not encoded or not verify_pin(encoded,pin):
                         outcome,reason='denied','invalid_pin'
+            if validate_current and outcome in ('granted','pending') and version>0 and not available(self.read_availability(cur),record.get('controller_id')):
+                outcome,reason='denied','controller_unavailable'
             zone_rejected=False
             zone=record.get('zone_id')
             if validate_current and uid is not None and outcome in ('granted','pending'):
@@ -807,7 +849,7 @@ class Database:
                 cur.execute('INSERT dbo.edge_records VALUES (?,?,?,?,?,?)',record['id'],'attempt',version,aid,outcome,reason)
             previous=prior[0] if prior else -1
             if zone_rejected and record['method'] in ('face','face_pin'):
-                self.event(cur,'zone_access_alert',{'controller_id':record.get('controller_id'),'zone_id':zone,'user_id':uid},user=uid,attempt=aid,severity='warning',recipients=('security',))
+                self.event(cur,'zone_access_alert',self.security_details({'controller_id':record.get('controller_id'),'zone_id':zone,'user_id':uid}),user=uid,attempt=aid,severity='warning',recipients=('security',))
             for event in record.get('events',[]):
                 if event['version']<=previous:
                     continue

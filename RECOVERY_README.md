@@ -1,24 +1,26 @@
-# Face Access Control — odzyskanie zmian (wersja bazowa 1.4.27)
+# Face Access Control — 1.4.30 (kandydat do wydania)
 
-Paczka zawiera wyłącznie pełne zmienione i nowe pliki do nałożenia na repozytorium `projektwsbpm/aplikacjadostepowa`. Nie jest pełną kopią repozytorium ani gotowym EXE. Nie nadpisano repozytorium.
+Paczka kumulacyjna: zawiera pełne pliki zmienione i nowe od wersji 1.4.27, łącznie z poprzednią paczką odzyskową. Nie jest pełną kopią repozytorium ani gotowym EXE. Repozytorium nie zostało zmienione.
 
-## Zakres
-- 2: symbole kamer przeniesione nad przycisk skanowania.
-- 5: podglądy serwisowy, kalibratora i recepcji LAN odbijane poziomo; rejestracja już miała odbicie. Nie zmieniono klatek używanych do rozpoznawania, wzorców ani transmisji JPEG. Usunięto wybór orientacji w kalibratorze.
-- 6: zakładki zarządzania, konfiguracji i diagnostyki zależą od rzeczywistych uprawnień; domyślna rola Reception traci users.view/history.view przy inicjalizacji schematu. Zabezpieczono też starsze cache offline. Nie zmieniono ról własnych.
-- 7: rzeczywisty poziom baterii, alert odłączenia AC, progi monitoringu i krytyczny (50/20), symulacja kolejnych progów po wykryciu pracy na baterii, 5 s odstępu; powiadomienia symulowane do klienta i serwisu. Kolejka ponawia zapis.
-- 8: wspólny licznik błędów PIN w aplikacji (PIN-only oraz twarz + PIN), szyfrowany trwały plik lokalny na manipulator (poza symulowaną kartą SD), domyślne 3/60/60; poprawny PIN nie resetuje licznika, blokada nie wpływa na bezpośrednią biometrię. Zaktualizowano też starszą bezpośrednią ścieżkę Database.submit_pin. Przy błędzie szyfrowanego licznika PIN aplikacja odmawia dostępu tą metodą. Nie synchronizuje się stanu blokady między różnymi instalacjami używającymi tego samego identyfikatora; założenie jeden proces na manipulator. W starych ustawieniach bez klucza pin_block_seconds okno równe 300 jest traktowane jako poprzednia wartość domyślna i zmieniane na 60; inne wartości pozostają.
+## Instalacja
+1. Zrób kopię repozytorium i bazy SQL. Nałóż katalogi accesscontrol/, tests/, sql/ i plik calibration.py na repozytorium 1.4.27, zachowując ścieżki. Pliki RECOVERY_* są dokumentacją paczki; nie są wymagane w aplikacji.
+2. Uruchom istniejący workflow Validate and build Windows. SQL/009_availability.sql jest dołączony do inicjalizacji i aktualizacji schematu. Nie usuwa dotychczasowych danych. Konto używane do aktualizacji musi mieć uprawnienia do tworzenia tabel.
+3. Przed prezentacją wykonaj testy akceptacyjne na rzeczywistych kamerach i dwóch stanowiskach. Aktualizuj wszystkie manipulatory; wcześniejsze wersje nie egzekwują nowego harmonogramu.
 
-## Pozostałe wymagania — NIE WDROŻONO
-1. Rozbudowany tryb serwisowy, przytrzymanie spacji i PIN serwisu, przełączniki dzwonka i rozszerzone alerty ze zdjęciem.
-3. Tryb demonstracyjny bez SQL z ulotnymi danymi.
-4. Kalendarz dostępności manipulatorów i święta.
+## Zmiany
+1. Serwis: lokalna konfiguracja PIN-u (8 cyfr, odrzucane słabe PIN-y, Argon2), dostępności trybu, widoczności dzwonka i rozszerzonych alertów ochrony. Przytrzymanie spacji przez 5 s na manipulatorze wyświetla stan zielony / żółty / czerwony i klawiaturę PIN. Krótkie naciśnięcie uruchamia skan. Po autoryzacji klawisze 4/6 przeglądają usterki, 0 kończy tryb. Próba włączenia wyłączonego serwisu jest rejestrowana z symulowanym alertem, bez widocznego okna. Licznik PIN-u serwisowego jest niezależny od PIN-u dostępu (3/60/60). Rozszerzony alert zawiera JPEG z dostępnej kamery; jeśli brak klatki, zostaje wpis o niedostępności zdjęcia. Brak SQL i SD może uniemożliwić trwałe zapisanie alertu. Powiadomienia pozostają symulacją, nie są wysyłane e-mailem/SMS. Zdjęcia stanowią dane osobowe: przed rzeczywistym wdrożeniem określić retencję, uprawnienia i podstawę prawną.
+2. Symbole kamer nad przyciskiem skanowania.
+3. Demo: przycisk w konfiguracji bez aktywnego magazynu produkcyjnego lub argument --demo. Rejestracja twarzy, PIN-y, role, strefy, logi, dostępność oraz symulacje SQL i SD działają w RAM. Nie łączy się z rzeczywistą bazą, nie zapisuje danych demo na produkcyjnej SD, nie używa rzeczywistego interkomu LAN. Korzysta z prawdziwego silnika rozpoznawania i wymaga modeli/kamer. Dane nie są przenoszone do produkcji; zamknięcie i ponowne uruchomienie kończy demo. Nie oznacza to gwarancji bezpiecznego wymazania pamięci systemu lub pliku wymiany.
+4. Dostępność: nowa zakładka dla uprawnienia settings.manage, dni tygodnia, godziny (także przez północ), święta ustawowe Polski i wyłączenia konkretnych dat. Reguła indywidualna ma pierwszeństwo; zapis dla wszystkich zastępuje indywidualne reguły i obejmuje przyszłe manipulatory. Kalendarz pobierany na żądanie z Nager.Date v4 (https://github.com/nager/Nager.Date/blob/main/doc/examples/rest-api.md); uwzględniono Wigilię od 2025 r. Brak pobranego roku przy włączonych świętach blokuje wejście. Poza harmonogramem blokowane jest rozpoznawanie, PIN i otwarcie drzwi z recepcji. Dzwonek, diagnostyka i tryb serwisowy pozostają dostępne. SQL jest źródłem prawdy; offline działa ostatni zapisany snapshot, a nie zmiany wprowadzone po utracie łączności. Godziny według lokalnego zegara. Wymaga synchronizacji czasu na wszystkich stanowiskach. Aktualizację reguł i pobranie kalendarza wykonuje administrator online.
+5. Podglądy odbijane poziomo (serwis, rejestracja, kalibrator, LAN). Nie zmieniono klatek używanych do rozpoznawania.
+6. Zakładki zależne od uprawnień, wbudowana Recepcja bez Zarządzania; dla wbudowanej roli Administrator nie są wyświetlane Ochrona i Recepcja. Uprawnienia backendu Administratora pozostają zachowane; role własne nie są zmieniane automatycznie.
+7. Odczyt rzeczywistego poziomu baterii, progi monitoringu i krytyczny (50/20), symulacja kolejnych progów na baterii i powiadomienia do klienta/serwisu. Kolejka ponawia zapis.
+8. Trwały wspólny licznik błędów PIN-only i twarz + PIN na manipulator (3/60/60), poprawny PIN nie zeruje wcześniejszych błędów. Blokada nie dotyczy bezpośredniej biometrii. Trwały szyfrowany stan lokalny niezależny od symulacji SD. Jedna instancja aplikacji na manipulator; brak współdzielonego licznika między różnymi instalacjami z tym samym identyfikatorem. W starszych ustawieniach bez pin_block_seconds okno 300 s jest traktowane jako wcześniejsza wartość domyślna i migrowane do 60 s.
 
-Nie podniesiono numeru wersji do 1.4.30, ponieważ backlog nie jest zamknięty. Brak testu integracji Windows/Qt/SQL i pełnego buildu EXE. Repozytorium źródłowe odczytano przez GitHub; 12 bazowych plików potwierdzono sumami blob SHA-1, a nie wygenerowanymi rekonstrukcjami. Manifest podaje identyfikatory źródłowe zmienionych plików. Testy znajdują się w tests/. Testy wymagające Qt/ODBC/Windows należy uruchomić w CI repozytorium. Przed scaleniem porównać diff, uruchomić workflow build i przetestować scenariusze na sprzęcie.
+## Weryfikacja i ograniczenia
+- 21 testów lokalnych zaliczonych: reguły dostępności, święta (odpowiedź HTTP zastąpiona fixture), PIN, serwis, poziom baterii, RAM, decyzje wejścia, synchronizacja symulowanych magazynów. Do testów w środowisku bez pyodbc użyto stubu odrzucającego rzeczywiste połączenia i niezmienionych modułów bazowych. Jeden test kolejki GUI pominięty.
+- Składnia plików Python sprawdzona. Dodatkowe testy GUI i zaktualizowany test klawiatury przekazano do istniejącego CI, nie wykonano ich lokalnie.
+- Nie zweryfikowano rzeczywistego połączenia SQL, migracji na SQL Server, GUI Qt, pobierania na żywo z Nager.Date, fizycznych kamer, dźwięku, ani buildu Windows. Wynik nie stanowi potwierdzenia gotowości do wdrożenia.
+- Manifest: źródłowe Git blob SHA-1 (dla zastępowanych plików) i SHA-256 paczki plik po pliku. Zmodyfikowano tylko pliki z paczki; zachowaj resztę repozytorium.
 
-Sugerowany commit: `Recover verified UI, battery and PIN changes from 1.4.27`.
-
-## Wynik weryfikacji lokalnej
-- Wszystkie 14 plików Python: poprawna składnia (AST).
-- `python -m pytest -q tests/test_pin_guard.py tests/test_power.py -k "not queue"`: 8 passed, 1 deselected.
-- Test kolejki GUI pominięty: brak PySide6 i pyodbc. Brak rzeczywistego SQL Server, kamer i Windows.
+Sugerowany commit: `Release 1.4.30 candidate: service console, RAM demo, availability and role tabs`

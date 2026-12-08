@@ -844,7 +844,7 @@ class MainWindow(W.QMainWindow):
         self.config_group.setEnabled(allowed and not self.demo_active)
         self.demo_button.setEnabled(allowed and bootstrap and not self.booting and not self.demo_active)
         self.service_config_group.setEnabled(allowed and not bootstrap)
-        self.availability_view.setEnabled(allowed and not bootstrap and self.db.online)
+        self.availability_view.setEnabled(allowed and not bootstrap and bool(getattr(self.db,'online',False)))
         self.doorbell_button.setVisible(bool(self.config.get('doorbell_visible',True)) and not self.service_console_active and not self.service_pin_prompt)
         self.camera_group.setEnabled(allowed)
         self.doorbell_group.setEnabled(allowed)

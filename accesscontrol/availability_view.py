@@ -41,7 +41,7 @@ class AvailabilityView(W.QWidget):
         self.start.setText(p['start']);self.end.setText(p['end']);self.holidays.setChecked(p['holidays']);self.paint_calendar()
     def refresh(self):
         w=self.window
-        if not w.db or w.busy or 'settings.manage' not in w.permissions or not w.db.online:return
+        if not w.db or w.busy or 'settings.manage' not in w.permissions or not getattr(w.db,'online',False):return
         db,op=w.db,w.operator
         w.run(lambda:(db.availability_controllers(op),db.availability_policies(op)),self.show_data)
     def show_data(self,data):
@@ -84,7 +84,7 @@ class AvailabilityView(W.QWidget):
         w=self.window
         if not targets:warning(self,'Dostępność','Zaznacz co najmniej jeden manipulator.');return
         if ALL in targets and W.QMessageBox.question(self,'Dostępność','Zastąpić wszystkie indywidualne reguły regułą globalną (lub usunąć wszystkie)?')!=W.QMessageBox.Yes:return
-        if not w.db or w.busy or not w.db.online or 'settings.manage' not in w.permissions:return
+        if not w.db or w.busy or not getattr(w.db,'online',False) or 'settings.manage' not in w.permissions:return
         db,op=w.db,w.operator
         def work():
             db.save_availability(op,targets,p);db.refresh_source(force=True)

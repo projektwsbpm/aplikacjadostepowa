@@ -6,7 +6,8 @@ import re
 import numpy as np
 from contextlib import contextmanager
 import pyodbc
-from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT
+from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT, effective_settings
+from .power import power_event_details, POWER_EVENTS
 from .demo_roles import SERVICE_EVENTS, SECURITY_ALERTS
 from .face_conflicts import check_face_conflicts, name_key
 from .rules import HASHER, validate_pin, verify_pin, validate_settings
@@ -115,7 +116,7 @@ class Database:
             self.seed_zone_permissions(cur)
             for code, description in PERMISSIONS.items():
                 cur.execute('IF NOT EXISTS(SELECT 1 FROM dbo.permissions WHERE code=?) INSERT dbo.permissions(code,description) VALUES (?,?)', code, code, description)
-            builtin = {'Administrator': list(PERMISSIONS), 'Reception': ['users.view','history.view'],
+            builtin = {'Administrator': list(PERMISSIONS), 'Reception': ['reception.control'],
                        'Service': ['service.mode'], 'Viewer': ['history.view']}
             for name, codes in builtin.items():
                 role = cur.execute('SELECT id FROM dbo.roles WHERE name=?', name).fetchval()
@@ -148,7 +149,7 @@ class Database:
         data = self.read('SELECT TOP(1) id,settings_json FROM dbo.settings_revisions ORDER BY id DESC')
         if not data:
             raise RuntimeError('Initialize the database first.')
-        return data[0]['id'], {**DEFAULT_SETTINGS, **json.loads(data[0]['settings_json'])}
+        return data[0]['id'], effective_settings(json.loads(data[0]['settings_json']))
 
     def save_settings(self, operator, settings):
         validate_settings(settings)
@@ -190,6 +191,9 @@ class Database:
             SELECT r.id,p.id FROM dbo.roles r CROSS JOIN dbo.permissions p
             WHERE r.is_builtin=1 AND r.name='Reception' AND p.code='reception.control'
             AND NOT EXISTS(SELECT 1 FROM dbo.role_permissions WHERE role_id=r.id AND permission_id=p.id)""")
+        cur.execute("""DELETE rp FROM dbo.role_permissions rp
+            JOIN dbo.roles r ON r.id=rp.role_id JOIN dbo.permissions p ON p.id=rp.permission_id
+            WHERE r.is_builtin=1 AND r.name='Reception' AND p.code IN ('users.view','history.view')""")
         for name,login,title,codes in (
                 ('Service','service','Serwis',('service.mode',)),
                 ('Security','security','Ochrona',('history.view','security.alerts'))):
@@ -548,8 +552,8 @@ class Database:
                 for record in result:
                     details=json.loads(record['details_json'] or '{}')
                     record['details_json']=json.dumps({key:details[key] for key in
-                        ('camera','detail','reason','simulation','observed_at') if isinstance(details,dict)
-                        and key in details and type(details[key]) in (str,bool)},ensure_ascii=False)
+                        ('camera','detail','reason','simulation','observed_at','battery_percent') if isinstance(details,dict)
+                        and key in details and type(details[key]) in (str,bool,int)},ensure_ascii=False)
             return result
 
     def security_alerts(self, operator):
@@ -583,7 +587,7 @@ class Database:
 
     def start_attempt(self, method, revision):
         with self.transaction() as cur:
-            aid=cur.execute("INSERT dbo.access_attempts(method,decision,settings_revision_id) OUTPUT INSERTED.id VALUES (?,'pending',?)",method,revision).fetchval()
+            aid=cur.execute("INSERT dbo.access_attempts(method,decision,settings_revision_id,controller_id) OUTPUT INSERTED.id VALUES (?,'pending',?,?)",method,revision,self.config.get('controller_id')).fetchval()
             self.event(cur,'access_started',{'method':method},attempt=aid)
             return aid
 
@@ -622,14 +626,24 @@ class Database:
     def submit_pin(self, aid, pin, settings):
         with self.transaction() as cur:
             self.lock(cur,'FaceAccessControl.Credentials')
-            row=cur.execute('SELECT method,decision,user_id,reason_code FROM dbo.access_attempts WITH (UPDLOCK) WHERE id=?',aid).fetchone()
+            settings=effective_settings(settings)
+            row=cur.execute('SELECT method,decision,user_id,reason_code,controller_id FROM dbo.access_attempts WITH (UPDLOCK) WHERE id=?',aid).fetchone()
             if not row or row[1]!='pending':
                 raise ValueError('Start a new entry attempt.')
-            method,_,expected,prior=row
+            method,_,expected,prior,controller=row
             if method not in ('pin','face_pin'):
                 raise ValueError('PIN is not enabled for this attempt.')
+            # Legacy direct-SQL callers use the durable SQL journal. The desktop
+            # uses ResilientDatabase and its independent encrypted controller guard.
+            scope='(a.controller_id=CAST(? AS uniqueidentifier) OR (a.controller_id IS NULL AND CAST(? AS uniqueidentifier) IS NULL))'
+            last_block=cur.execute('''SELECT TOP(1) e.created_at,
+                CASE WHEN DATEADD(second,TRY_CONVERT(int,JSON_VALUE(e.details_json,'$.block_seconds')),e.created_at)>SYSUTCDATETIME() THEN 1 ELSE 0 END
+                FROM dbo.system_events e JOIN dbo.access_attempts a ON a.id=e.access_attempt_id
+                WHERE e.event_type='pin_failure_limit' AND TRY_CONVERT(int,JSON_VALUE(e.details_json,'$.block_seconds'))>0 AND '''+scope+
+                ' ORDER BY e.created_at DESC,e.id DESC',controller,controller).fetchone()
+            locked=bool(last_block and last_block[1])
             match=None
-            if re.fullmatch(r'[0-9]{4,8}',pin):
+            if not locked and re.fullmatch(r'[0-9]{4,8}',pin):
                 credentials=cur.execute('''SELECT c.user_id,c.pin_verifier,u.status FROM dbo.user_credentials c
                     JOIN dbo.users u ON u.id=c.user_id WHERE u.status<>'deleted' ''').fetchall()
                 for uid,encoded,status in credentials:
@@ -644,28 +658,26 @@ class Database:
             uid=expected if method=='face_pin' else (match[0] if match else None)
             if match and match[0] in candidates:
                 uid = match[0]
-            reason='pin_match' if granted else ('blocked_person' if match and match[1]!='active' else 'invalid_pin')
+            reason='pin_locked' if locked else ('pin_match' if granted else ('blocked_person' if match and match[1]!='active' else 'invalid_pin'))
             outcome='granted' if granted else 'denied'
             cur.execute('UPDATE dbo.access_attempts SET decision=?,reason_code=?,user_id=?,finished_at=SYSUTCDATETIME() WHERE id=?',outcome,reason,uid,aid)
             recipients=('administrator',) if granted and prior=='camera_check_pin' else ()
             self.event(cur,'access_'+outcome,{'reason':reason,'method':method},user=uid,attempt=aid,
                        severity='info' if granted else 'warning',recipients=recipients)
-            if method=='pin' and not granted:
-                # Count since the last successful PIN-only entry within the configured window.
-                failures=cur.execute('''SELECT COUNT(*) FROM dbo.access_attempts WHERE method='pin' AND decision='denied'
-                    AND finished_at>=DATEADD(second,?,SYSUTCDATETIME()) AND id>
-                    ISNULL((SELECT MAX(id) FROM dbo.access_attempts WHERE method='pin' AND decision='granted'),0)''',-int(settings['pin_failure_window_seconds'])).fetchval()
-                if failures % int(settings['pin_failure_limit'])==0:
-                    self.event(cur,'pin_failure_limit',{'failures':failures},attempt=aid,severity='error',recipients=('security',))
+            if reason=='invalid_pin':
+                failures=cur.execute('''SELECT COUNT(*) FROM dbo.access_attempts a WHERE a.method IN ('pin','face_pin')
+                    AND a.decision='denied' AND a.reason_code='invalid_pin'
+                    AND a.finished_at>DATEADD(second,?,SYSUTCDATETIME()) AND (a.finished_at>CAST(? AS datetime2) OR CAST(? AS datetime2) IS NULL) AND '''+scope,
+                    -int(settings['pin_failure_window_seconds']),last_block[0] if last_block else None,
+                    last_block[0] if last_block else None,controller,controller).fetchval()
+                if failures>=int(settings['pin_failure_limit']):
+                    self.event(cur,'pin_failure_limit',{'failures':failures,'block_seconds':settings['pin_block_seconds']},attempt=aid,severity='error',recipients=('security',))
             return outcome,reason
 
-    def record_power_event(self, kind, observed_at):
-        if kind not in ('emergency_power','primary_power_restored'):
-            raise ValueError('Unknown power event')
+    def record_power_event(self, kind, observed_at, percent=None, simulated=False):
+        details=power_event_details(kind,observed_at,percent,simulated)
         with self.transaction() as cur:
-            self.event(cur,kind,{'observed_at':observed_at},
-                       severity='warning' if kind=='emergency_power' else 'info',
-                       recipients=('client','service'))
+            self.event(cur,kind,details,severity=POWER_EVENTS[kind],recipients=('client','service'))
 
     def record_start_spam(self):
         with self.transaction() as cur:
@@ -726,7 +738,7 @@ class Database:
             templates=rows(cur.execute("SELECT f.user_id,f.model_identifier,f.embedding,f.embedding_dimension,u.status FROM dbo.face_templates f JOIN dbo.users u ON u.id=f.user_id WHERE u.status<>'deleted'"))
             for template in templates:
                 template['embedding']=base64.b64encode(bytes(template['embedding'])).decode('ascii')
-            current_settings={**DEFAULT_SETTINGS,**json.loads(settings[1])}
+            current_settings=effective_settings(json.loads(settings[1]))
             return dict(revision=settings[0],settings=current_settings,
                 users=rows(cur.execute("SELECT u.id,u.first_name,u.last_name,u.status,c.pin_verifier FROM dbo.users u LEFT JOIN dbo.user_credentials c ON c.user_id=u.id WHERE u.status<>'deleted'")),
                 zones=rows(cur.execute('SELECT id,name FROM dbo.access_zones ORDER BY id')),

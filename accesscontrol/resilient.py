@@ -8,7 +8,9 @@ import time
 import uuid
 from datetime import datetime, timezone
 import pyodbc
-from .config import APP_DIR
+from .config import APP_DIR, effective_settings
+from .power import power_event_details, POWER_EVENTS
+from .pin_guard import PinGuard, PinGuardStore
 from .demo_roles import SECURITY_ALERTS
 from .polish import label
 from .sd_card import VirtualSD, CardError, CardFull
@@ -47,6 +49,11 @@ class ResilientDatabase:
         self.config=dict(config)
         identity=hashlib.sha256((config.get('server','').casefold()+'|'+config.get('database','').casefold()).encode()).hexdigest()
         self.card=card or VirtualSD(APP_DIR/'virtual_sd'/identity[:16],identity,int(config.get('sd_capacity_mb',64))*1024*1024)
+        # Per-controller encrypted state is deliberately independent of simulated SD failures.
+        controller=str(config.get('controller_id','')).casefold()
+        pin_identity=hashlib.sha256(controller.encode()).hexdigest()
+        pin_root=(self.card.root/'pin_security') if card is not None else APP_DIR/'pin_security'/pin_identity
+        self.pin_guard=PinGuard(PinGuardStore(pin_root,pin_identity,cipher=self.card.cipher if card is not None else None))
         self.notify=notify or (lambda *args:None)
         self.online=False
         self.cache=None
@@ -249,7 +256,7 @@ class ResilientDatabase:
         with self.lock:
             self.refresh_source()
             data=self._snapshot()
-            return data['revision'],dict(data['settings'])
+            return data['revision'],effective_settings(data['settings'])
 
     def templates(self, model):
         with self.lock:
@@ -264,6 +271,9 @@ class ResilientDatabase:
             if account and any(row['id']==account['role_id'] and row['name']=='Service'
                                and row['is_builtin'] for row in snapshot['roles']):
                 return {'service.mode'}  # Limit older cached Service accounts until SQL updates the role.
+            if account and any(row['id']==account['role_id'] and row['name']=='Reception'
+                               and row['is_builtin'] for row in snapshot['roles']):
+                return codes-{'users.view','history.view'}
         return codes
     def roles(self): return copy.deepcopy(self._snapshot()['roles'])
     def role_codes(self, role): return {r['code'] for r in self._snapshot()['role_codes'] if r['role_id']==role}
@@ -466,8 +476,16 @@ class ResilientDatabase:
             record=copy.deepcopy(self.attempts[aid])
             if record['decision']!='pending' or record['method'] not in ('pin','face_pin'):
                 raise ValueError('Start a new entry attempt.')
+            settings=effective_settings(settings)
+            try:
+                blocked=self.pin_guard.blocked()
+            except OSError:
+                blocked=True
+                unavailable=True
+            else:
+                unavailable=False
             person=None
-            if re.fullmatch(r'[0-9]{4,8}',pin):
+            if not blocked and re.fullmatch(r'[0-9]{4,8}',pin):
                 person=next((u for u in self._snapshot()['users'] if u.get('pin_verifier') and verify_pin(u['pin_verifier'],pin)),None)
             candidates = record.get('candidate_ids', ()) if record['reason']=='ambiguous_face_pin' else ()
             granted=bool(person and person['status']=='active' and (record['method']=='pin' or person['id']==record['user_id'] or person['id'] in candidates))
@@ -475,32 +493,29 @@ class ResilientDatabase:
             uid=record['user_id'] if record['method']=='face_pin' else (person['id'] if person else None)
             if candidates and person and person['id'] in candidates:
                 uid = person['id']
-            reason='pin_match' if granted else ('blocked_person' if person and person['status']!='active' else 'invalid_pin')
+            reason=('pin_guard_unavailable' if unavailable else 'pin_locked') if blocked else ('pin_match' if granted else ('blocked_person' if person and person['status']!='active' else 'invalid_pin'))
             record.update(version=record['version']+1,user_id=uid,decision='granted' if granted else 'denied',reason=reason,finished_at=utcnow())
             self._add_event(record,'access_'+record['decision'],{'reason':reason,'method':record['method']},
                             ('administrator',) if granted and prior=='camera_check_pin' else ())
-            if record['method']=='pin' and not granted:
-                recent={r['record_id']:r for r in self.cache.get('recent_pin',[])}
-                try: local=self.card.records()
-                except OSError: local=[]
-                for r in local+list(self.attempts.values()):
-                    if r['type']=='attempt' and r['method']=='pin' and r.get('finished_at'):
-                        recent[r['id']]=dict(record_id=r['id'],finished_at=r['finished_at'],decision=r['decision'])
-                cutoff=time.time()-settings['pin_failure_window_seconds']
-                sequence=sorted((r for r in recent.values() if datetime.fromisoformat(str(r['finished_at'])).replace(tzinfo=timezone.utc).timestamp()>=cutoff),key=lambda r:str(r['finished_at']))
-                failures=0
-                for item in sequence:
-                    failures=0 if item['decision']=='granted' else failures+1
-                failures+=1
-                if failures % int(settings['pin_failure_limit'])==0:
-                    self._add_event(record,'pin_failure_limit',{'failures':failures},('security',),'error')
-            result=self._persist_attempt(record,pin=pin)
+            if reason=='invalid_pin':
+                try:
+                    failures,triggered=self.pin_guard.failure(settings['pin_failure_limit'],
+                        settings['pin_failure_window_seconds'],settings['pin_block_seconds'])
+                except OSError:
+                    record['reason']='pin_guard_unavailable'
+                    record['events'][-1]['details']['reason']='pin_guard_unavailable'
+                else:
+                    if triggered:
+                        self._add_event(record,'pin_failure_limit',{'failures':failures,
+                            'block_seconds':settings['pin_block_seconds'],'controller_name':self.config.get('controller_name'),
+                            'zone_id':record.get('zone_id')},('security',),'error')
+            result=self._persist_attempt(record,pin=pin if granted else None)
             self.attempts[aid]=record
             return result
 
-    def record_event(self, kind, details, recipients=(), camera=None, *, already_logged=False):
+    def record_event(self, kind, details, recipients=(), camera=None, *, already_logged=False, severity=None):
         record=dict(id=str(uuid.uuid4()),type='event',version=1,kind=kind,details=details,camera=camera,
-            severity='warning' if recipients else 'info',recipients=list(recipients),created_at=utcnow())
+            severity=severity or ('warning' if recipients else 'info'),recipients=list(recipients),created_at=utcnow())
         with self.lock:
             if self.online and not self.simulate_db:
                 try:
@@ -514,8 +529,9 @@ class ResilientDatabase:
                     self._down()
             self.card.write_record(record)
 
-    def record_power_event(self, kind, observed_at):
-        self.record_event(kind,{'observed_at':observed_at},('client','service'),already_logged=True)
+    def record_power_event(self, kind, observed_at, percent=None, simulated=False):
+        self.record_event(kind,power_event_details(kind,observed_at,percent,simulated),
+                          ('client','service'),already_logged=True,severity=POWER_EVENTS[kind])
 
     def record_start_spam(self):
         with self.lock:

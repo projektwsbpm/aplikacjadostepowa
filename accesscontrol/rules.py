@@ -46,9 +46,13 @@ def validate_settings(settings):
     high = settings["face_grant_threshold"]
     if not 0 <= low < middle < high <= 100:
         raise ValueError("Face thresholds must satisfy 0 <= low < PIN < grant <= 100.")
-    for key in ("pin_failure_limit", "pin_failure_window_seconds", "access_history_retention_years"):
-        if isinstance(settings[key], bool) or int(settings[key]) != settings[key] or not 1 <= settings[key] <= 10000:
+    for key in ("pin_failure_limit", "pin_failure_window_seconds", "pin_block_seconds", "access_history_retention_years"):
+        value=settings.get(key,60) if key=="pin_block_seconds" else settings[key]
+        if isinstance(value, bool) or int(value) != value or not 1 <= value <= 10000:
             raise ValueError(f"Invalid integer setting: {key}")
+    critical,monitor=settings.get('battery_critical_threshold',20),settings.get('battery_monitor_threshold',50)
+    if type(critical) is not int or type(monitor) is not int or not 1<=critical<monitor<=100:
+        raise ValueError('Progi baterii: 1 ≤ krytyczny < monitoring ≤ 100.')
     for key in ("camera_failure_timeout_seconds", "scan_timeout_seconds", "message_display_seconds", "pin_timeout_seconds"):
         if not isfinite(settings[key]) or not 0.1 <= settings[key] <= 300:
             raise ValueError(f"Invalid timeout: {key}")

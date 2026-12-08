@@ -15,7 +15,10 @@ DEFAULT_SETTINGS = {
     "face_camera_check_threshold": 50.0,
     "pin_failure_limit": 3,
     "pin_timeout_seconds": 60.0,
-    "pin_failure_window_seconds": 300,
+    "pin_failure_window_seconds": 60,
+    "pin_block_seconds": 60,
+    "battery_monitor_threshold": 50,
+    "battery_critical_threshold": 20,
     "camera_failure_timeout_seconds": 3.0,
     "scan_timeout_seconds": 10.0,
     "message_display_seconds": 8.0,
@@ -34,6 +37,13 @@ PERMISSIONS = {
     "roles.manage": "Manage roles and permission conflicts",
     "operators.manage": "Manage operator accounts", "settings.manage": "Manage configuration",
 }
+
+def effective_settings(saved):
+    saved=dict(saved)
+    if 'pin_block_seconds' not in saved and saved.get('pin_failure_window_seconds')==300:
+        saved['pin_failure_window_seconds']=60
+    return {**DEFAULT_SETTINGS,**saved}
+
 
 def resource_path(relative):
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / relative

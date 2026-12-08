@@ -158,17 +158,12 @@ class Window(QWidget):
         self.choose_mode = QPushButton('Wybierz tryb kamery')
         self.capture_info = QLabel()
         self.capture_info.setWordWrap(True)
-        self.orientation = QComboBox()
-        self.orientation.addItem('Oryginalny',None)
-        self.orientation.addItem('Odbicie lustrzane',1)
-        self.orientation.addItem('Odbicie pionowe',0)
-        self.orientation.addItem('Obrót o 180°',-1)
         self.stage = QComboBox()
         self.stage.addItems(['Różne warianty wyglądu', 'Bez okularów', 'W okularach', 'Zmiana fryzury'])
         self.margin = QDoubleSpinBox()
         self.margin.setRange(0,10)
         self.margin.setValue(2)
-        for title, control in [('Operator',self.operator), ('Osoba / zapisany wzorzec',self.person), ('Kamera',self.device), ('Orientacja podglądu',self.orientation), ('Opis sesji',self.stage), ('Margines poniżej minimum (punkty)',self.margin)]:
+        for title, control in [('Operator',self.operator), ('Osoba / zapisany wzorzec',self.person), ('Kamera',self.device), ('Opis sesji',self.stage), ('Margines poniżej minimum (punkty)',self.margin)]:
             row=QHBoxLayout(); row.addWidget(QLabel(title)); row.addWidget(control); layout.addLayout(row)
         camera_row = QHBoxLayout()
         camera_row.addWidget(self.choose_mode)
@@ -333,15 +328,13 @@ class Window(QWidget):
                 self.preview.setText('Brak aktualnego obrazu z kamery.')
                 self.last_preview = None
             return
-        orientation = self.orientation.currentData()
         target = QSize(frame.shape[1],frame.shape[0]).scaled(self.preview.contentsRect().size(),Qt.KeepAspectRatio)
-        signature = snapshot['timestamp'],orientation,target
+        signature = snapshot['timestamp'],target
         if signature == self.last_preview or target.isEmpty():
             return
         self.last_preview = signature
         image = cv2.resize(frame,(target.width(),target.height()),interpolation=cv2.INTER_LINEAR)
-        if orientation is not None:
-            image = cv2.flip(image,orientation)
+        image = cv2.flip(image,1)
         preview = QImage(image.data,image.shape[1],image.shape[0],image.strides[0],QImage.Format_BGR888)
         self.preview.setPixmap(QPixmap.fromImage(preview))
         if snapshot['actual_mode']:

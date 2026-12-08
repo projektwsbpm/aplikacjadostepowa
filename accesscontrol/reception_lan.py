@@ -125,7 +125,7 @@ class ReceptionLAN(C.QObject):
             image=G.QImage.fromData(value,'JPEG')
             if not image.isNull():
                 preview=w.reception_view.preview.frames[0][1]
-                preview.setPixmap(G.QPixmap.fromImage(image).scaled(preview.size(),C.Qt.KeepAspectRatio,C.Qt.SmoothTransformation))
+                preview.setPixmap(G.QPixmap.fromImage(image.mirrored(True,False)).scaled(preview.size(),C.Qt.KeepAspectRatio,C.Qt.SmoothTransformation))
                 w.reception_view.preview.frames[0][0].setText('Kamera przy wejściu — transmisja LAN')
         elif kind=='command':
             self.handle_command(value)

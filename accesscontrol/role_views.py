@@ -47,7 +47,7 @@ class ServicePreview(W.QGroupBox):
             if signature==self.last[index] or target.isEmpty():
                 continue
             self.last[index]=signature
-            image=cv2.resize(image,(target.width(),target.height()),interpolation=cv2.INTER_LINEAR)
+            image=cv2.flip(cv2.resize(image,(target.width(),target.height()),interpolation=cv2.INTER_LINEAR),1)
             pix=G.QImage(image.data,image.shape[1],image.shape[0],image.strides[0],G.QImage.Format_BGR888)
             preview.setPixmap(G.QPixmap.fromImage(pix))
 

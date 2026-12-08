@@ -23,7 +23,7 @@ from .rules import validate_settings
 from .camera_modes import probe_capabilities, mode_text
 from .service import AccessService
 from .input_guard import StartRequestGuard
-from .power import PowerMonitor, read_ac_power
+from .power import PowerMonitor, read_power_status
 from datetime import datetime, timezone
 from .controller_widgets import StatusRing, CameraSymbols
 from .event_history import EventHistoryDialog
@@ -162,6 +162,8 @@ class MainWindow(W.QMainWindow):
         top.addWidget(self.accounts)
         self.connection_label=W.QLabel('Brak połączenia z bazą')
         top.addWidget(self.connection_label)
+        self.battery_label=W.QLabel('Bateria: —')
+        top.addWidget(self.battery_label)
         self.mode_label=W.QLabel('')
         self.mode_label.setStyleSheet('color:#facc15;font-weight:bold;')
         top.addWidget(self.mode_label)
@@ -379,11 +381,11 @@ class MainWindow(W.QMainWindow):
         self.service_banner.setStyleSheet('color:#facc15;font-size:19px;font-weight:bold;')
         self.service_banner.hide()
         layout.addWidget(self.service_banner,0,C.Qt.AlignHCenter)
+        layout.addWidget(CameraSymbols(),0,C.Qt.AlignHCenter)
         self.screen=StatusRing()
         self.screen.clicked.connect(self.scan)
         self.scan_button=self.screen
         layout.addWidget(self.screen,0,C.Qt.AlignHCenter)
-        layout.addWidget(CameraSymbols(),0,C.Qt.AlignHCenter)
         self.scan_shortcut=G.QShortcut(G.QKeySequence('Space'),panel)
         self.scan_shortcut.setContext(C.Qt.WindowShortcut)
         self.tabs.currentChanged.connect(lambda index:self.scan_shortcut.setEnabled(index==0))
@@ -587,7 +589,9 @@ class MainWindow(W.QMainWindow):
         for key,value in DEFAULT_SETTINGS.items():
             field=SpinBox() if isinstance(value,int) else DoubleSpinBox()
             field.setRange(0,10000 if isinstance(value,int) else 300)
-            if key=='antispoof_threshold':
+            if key in ('battery_monitor_threshold','battery_critical_threshold'):
+                field.setRange(1,100)
+            elif key=='antispoof_threshold':
                 field.setRange(0.5,0.99)
                 field.setSingleStep(0.01)
             field.setValue(value)
@@ -615,6 +619,9 @@ class MainWindow(W.QMainWindow):
             self.simulation_fields[key]=field
             simulation_layout.addRow(field)
             field.toggled.connect(self.change_simulation)
+        self.simulate_battery=W.QCheckBox('Symuluj spadek baterii (po wykryciu pracy na baterii)')
+        self.simulate_battery.setToolTip('Po rzeczywistym odłączeniu zasilacza: alert monitoringu, po 5 s alert krytyczny.')
+        simulation_layout.addRow(self.simulate_battery)
         self.camera_failure=W.QCheckBox('Symuluj awarię obu kamer (wejście tylko PIN-em)')
         self.camera_failure.toggled.connect(self.toggle_camera_failure)
         simulation_layout.addRow(self.camera_failure)
@@ -718,15 +725,17 @@ class MainWindow(W.QMainWindow):
         self.management.setEnabled(not self.busy)
         service_mode=self.service_mode
         restricted=service_mode or self.security_mode
-        self.tabs.setTabVisible(1,not restricted)
-        self.tabs.setTabVisible(2,not restricted)
-        self.tabs.setTabVisible(3,not self.security_mode)
-        self.tabs.setTabVisible(self.security_index,'security.alerts' in self.permissions and not service_mode)
+        management_codes=set(self.actions.values())|{'users.view','history.view'}
+        management=not restricted and bool(self.permissions&management_codes)
+        configuration=not restricted and (bootstrap or 'settings.manage' in self.permissions)
+        diagnostics=self.booting or bootstrap or (not self.security_mode and bool(self.permissions&{'diagnostics.view','service.mode'}))
+        for index,visible in ((1,management),(2,configuration),(3,diagnostics),
+                              (self.security_index,'security.alerts' in self.permissions and not service_mode)):
+            self.tabs.setTabVisible(index,visible)
+            self.tabs.setTabEnabled(index,visible)
         self.update_reception()
-        self.tabs.setTabEnabled(1,not restricted and bool(self.permissions-{'diagnostics.view','settings.manage'}))
-        self.tabs.setTabEnabled(2,bootstrap or 'settings.manage' in self.permissions)
-        self.tabs.setTabEnabled(3,self.booting or bootstrap or bool(self.permissions&{'diagnostics.view','service.mode'}))
-        if not self.tabs.isTabEnabled(self.tabs.currentIndex()):
+        current=self.tabs.currentIndex()
+        if current<0 or not self.tabs.isTabVisible(current) or not self.tabs.isTabEnabled(current):
             self.tabs.setCurrentIndex(0)
         for control,permission in self.actions.items():
             control.setEnabled(permission in self.permissions and not self.busy)
@@ -742,6 +751,10 @@ class MainWindow(W.QMainWindow):
         offline=isinstance(self.db,ResilientDatabase) and not self.db.online
         self.settings_group.setEnabled(not bootstrap and allowed and not offline)
         self.simulation_group.setEnabled(allowed and not self.booting)
+        if not allowed and self.simulate_battery.isChecked():
+            # Keep a running simulation while the worker is busy; role changes stop it below.
+            if not (bootstrap or 'settings.manage' in self.permissions):
+                self.simulate_battery.setChecked(False)
         two_cameras=bool(self.service and len(self.service.cameras)==2)
         with C.QSignalBlocker(self.camera_failure):
             self.camera_failure.setChecked(two_cameras and self.service.simulate_camera_failure)
@@ -755,6 +768,7 @@ class MainWindow(W.QMainWindow):
         self.service_banner.setVisible(service_mode)
         self.controller_hint.setText('Kliknij manipulator, aby wykonać skan testowy.' if service_mode else 'Symulowany kontroler ścienny')
         self.connection_label.setVisible(not self.security_mode)
+        self.battery_label.setVisible(not self.security_mode)
         self.mode_label.setVisible(not self.security_mode)
         self.security_view.writable=bool(self.db and getattr(self.db,'online',False) and not self.busy and 'security.alerts' in self.permissions)
         self.security_view.update_confirmation()
@@ -830,6 +844,7 @@ class MainWindow(W.QMainWindow):
         state=self.reception_lan.state()
         visible=state['enabled'] and 'reception.control' in self.permissions
         self.tabs.setTabVisible(self.reception_index,visible)
+        self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
         self.tabs.setTabText(self.reception_index,'Recepcja • Dzwonek' if call else 'Recepcja')
         pending=bool(self.service and (self.service.pending or self.service.active_attempt))
@@ -957,7 +972,7 @@ class MainWindow(W.QMainWindow):
                         roles=roles)
         def done(data):
             self.permissions=data['permissions']
-            self.settings=data['settings']
+            self.settings={**DEFAULT_SETTINGS,**data['settings']}
             self.people=data['people']
             self.zones={z['id']:z['name'] for z in data['zones']}
             self.security_view.set_zones(self.zones)
@@ -971,7 +986,7 @@ class MainWindow(W.QMainWindow):
             self.accounts.setCurrentIndex(self.accounts.findData(data['op']))
             self.accounts.blockSignals(False)
             for key,field in self.setting_fields.items():
-                field.setValue(self.settings[key])
+                field.setValue(self.settings.get(key,DEFAULT_SETTINGS[key]))
             self.fill_table(self.operators_table,[dict(id=o['id'],login=o['login'],display_name=o['display_name'],role_name=label(o['role_name'])) for o in self.operator_list] if self.permissions & {'roles.manage','operators.manage'} else [])
             self.fill_table(self.roles_table,[dict(id=r['id'],name=label(r['name']) if r['is_builtin'] else r['name'],role_type='Wbudowana (tylko odczyt)' if r['is_builtin'] else 'Niestandardowa',permissions=', '.join(PERMISSION_LABELS[c] for c in self.role_codes[r['id']])) for r in self.role_list])
             self.fill_table(self.people_table,self.people)
@@ -1498,10 +1513,17 @@ class MainWindow(W.QMainWindow):
             self.run(self.service.cancel_pending,lambda _:self.show_result(dict(outcome='retry',reason='cancelled')))
 
     def poll_power(self):
-        kind=self.power_monitor.update(read_ac_power())
-        if kind:
-            self.power_events.append((kind,datetime.now(timezone.utc).isoformat()))
-            self.log(label(kind),'info' if kind=='emergency_power' else 'success')
+        on_ac,percent=read_power_status()
+        battery='—' if percent is None else f'{percent}%'
+        source='sieć' if on_ac is True else 'bateria' if on_ac is False else 'nieznane'
+        self.battery_label.setText(f'Bateria: {battery} · {source}')
+        for kind,level,simulated in self.power_monitor.poll(
+                on_ac,percent,self.settings['battery_monitor_threshold'],
+                self.settings['battery_critical_threshold'],self.simulate_battery.isChecked()):
+            self.power_events.append((kind,datetime.now(timezone.utc).isoformat(),level,simulated))
+            detail=f' · {level}%' if level is not None else ''
+            self.log(label(kind)+detail+(' (symulacja poziomu)' if simulated else ''),
+                     'success' if kind=='primary_power_restored' else 'error' if kind=='battery_critical' else 'info')
         if not self.db or not self.power_events or self.power_log_busy or time.monotonic()<self.power_retry_at:
             return
         db=self.db
@@ -1510,15 +1532,19 @@ class MainWindow(W.QMainWindow):
         def record():
             try:
                 db.record_power_event(*event)
-            finally:
-                # Failed writes stay queued; avoid retrying every timer tick.
+                return None
+            except Exception as exc:
+                return exc
+        def recorded(error):
+            self.power_log_busy=False
+            if error is not None:
                 self.power_retry_at=time.monotonic()+30
-                self.power_log_busy=False
-        def recorded(_):
+                self.log('Nie zapisano zdarzenia zasilania; ponowienie za 30 s.','error')
+                return
             self.power_events.pop(0)
             self.power_retry_at=0.0
             self.log(label(event[0])+' — powiadomiono klienta i serwis (symulacja).',
-                     'info' if event[0]=='emergency_power' else 'success',service_event=event[0])
+                     'success' if event[0]=='primary_power_restored' else 'error' if event[0]=='battery_critical' else 'info',service_event=event[0])
         self.run(record,recorded,exclusive=False)
 
     def tick(self):

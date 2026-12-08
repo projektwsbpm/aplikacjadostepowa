@@ -10,6 +10,7 @@ SERVICE_EVENTS = (
     'sd_unavailable_restored', 'sd_full', 'sd_full_restored', 'sd_cleaned',
     'offline_storage_90', 'offline_storage_90_restored', 'sd_write_failed',
     'sd_write_failed_restored', 'emergency_power', 'primary_power_restored',
+    'battery_monitoring','battery_critical',
     'controller_offline', 'controller_restored',
 )
 SECURITY_ALERTS = ('login_start_spam', 'pin_failure_limit', 'zone_access_alert', 'reception_door_opened', 'reception_security_called')

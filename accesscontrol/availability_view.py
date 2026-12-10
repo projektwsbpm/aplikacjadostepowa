@@ -1,7 +1,7 @@
 """Permanent weekly schedule and year-based holiday exceptions."""
 from datetime import datetime
 from PySide6 import QtCore as C, QtWidgets as W
-from .availability import DEFAULT, ALL, validate_policy, download_polish_holidays, key
+from .availability import DEFAULT, ALL, validate_policy, download_polish_holidays_named, key
 from .gui_messages import warning
 import copy
 
@@ -47,12 +47,12 @@ class AvailabilityView(W.QWidget):
         self.set_policy(self.policies.get(targets[0],self.policies.get(ALL,DEFAULT)))
     def download(self):
         year=int(self.year.currentText())
-        def done(dates):self.holiday_data[str(year)]=[{'date':d,'mode':'workday'} for d in dates];self.load_holidays()
-        self.window.run(lambda:download_polish_holidays(year),done)
+        def done(items):self.holiday_data[str(year)]=[dict(item,mode='workday') for item in items];self.load_holidays()
+        self.window.run(lambda:download_polish_holidays_named(year),done)
     def load_holidays(self):
         year=self.year.currentText();items=self.holiday_data.get(year,[]);self.holiday_table.blockSignals(True);self.holiday_table.setRowCount(len(items))
         for r,item in enumerate(items):
-            self.holiday_table.setItem(r,0,W.QTableWidgetItem(item['date']));self.holiday_table.setItem(r,1,W.QTableWidgetItem('Święto ustawowe'));combo=W.QComboBox();combo.addItem('Normalny dzień pracy','workday');combo.addItem('Weekend','weekend');combo.addItem('Niestandardowy','custom');combo.setCurrentIndex(combo.findData(item.get('mode','workday')));combo.currentIndexChanged.connect(lambda _,row=r:self.holiday_changed(row,2));self.holiday_table.setCellWidget(r,2,combo);self.holiday_table.setItem(r,3,W.QTableWidgetItem(item.get('start','08:00')));self.holiday_table.setItem(r,4,W.QTableWidgetItem(item.get('end','12:00')))
+            self.holiday_table.setItem(r,0,W.QTableWidgetItem(item['date']));self.holiday_table.setItem(r,1,W.QTableWidgetItem(item.get('name','Święto ustawowe')));combo=W.QComboBox();combo.addItem('Normalny dzień pracy','workday');combo.addItem('Weekend','weekend');combo.addItem('Niestandardowy','custom');combo.setCurrentIndex(combo.findData(item.get('mode','workday')));combo.currentIndexChanged.connect(lambda _,row=r:self.holiday_changed(row,2));self.holiday_table.setCellWidget(r,2,combo);self.holiday_table.setItem(r,3,W.QTableWidgetItem(item.get('start','08:00')));self.holiday_table.setItem(r,4,W.QTableWidgetItem(item.get('end','12:00')))
         self.holiday_table.blockSignals(False);self.summary.setText(f'Rok {year}: {len(items)} świąt. Wybierz normalny dzień, weekend lub własne godziny.')
     def holiday_changed(self,*args):
         for r,item in enumerate(self.holiday_data.get(self.year.currentText(),[])):

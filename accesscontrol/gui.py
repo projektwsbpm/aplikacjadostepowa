@@ -35,7 +35,7 @@ from .demo_roles import SERVICE_EVENTS
 from .role_views import SecurityView, ServicePreview, ReceptionView
 from .reception_lan import ReceptionLAN
 from .zones import ZONES, zone_title
-from .polish import label, details_text, error_text, SETTING_LABELS, PERMISSION_LABELS
+from .polish import label, details_text, display_timestamp, error_text, SETTING_LABELS, PERMISSION_LABELS
 
 
 class NoWheelMixin:
@@ -404,7 +404,8 @@ class MainWindow(W.QMainWindow):
             message=error_text(error)
             if self.password.text():
                 message=message.replace(self.password.text(),'[redacted]')
-            self.log(message,'error')
+            sql_failure='Nie można połączyć z SQL.' in message
+            self.log(message,'error',service_event='sql_connection_failed' if sql_failure else None)
             if self.booting:
                 self.boot_checks_done=True
             elif isinstance(error,EntryStorageUnavailable):
@@ -831,14 +832,24 @@ class MainWindow(W.QMainWindow):
                               (self.availability_index,not restricted and 'settings.manage' in self.permissions)):
             self.tabs.setTabVisible(index,visible)
             self.tabs.setTabEnabled(index,visible)
-        reception_only=(self.reception_lan.mode == 'reception'
-                        and self.config.get('intercom_mode') == 'reception'
-                        and 'reception.control' in self.permissions)
+        # Operator roles select the station view. LAN mode only controls the
+        # transport, so a Reception/Security operator must not fall back to
+        # the wall-controller screen just because LAN is disconnected.
+        reception_only=('reception.control' in self.permissions
+                        and not self.administrator_mode
+                        and not self.security_mode
+                        and not service_mode)
+        security_only=self.security_mode and not service_mode
         if reception_only:
             for index in range(self.tabs.count()):
                 self.tabs.setTabVisible(index,index==self.reception_index)
                 self.tabs.setTabEnabled(index,index==self.reception_index)
             self.tabs.setCurrentIndex(self.reception_index)
+        elif security_only:
+            for index in range(self.tabs.count()):
+                self.tabs.setTabVisible(index,index==self.security_index)
+                self.tabs.setTabEnabled(index,index==self.security_index)
+            self.tabs.setCurrentIndex(self.security_index)
         self.update_reception()
         current=self.tabs.currentIndex()
         if current<0 or not self.tabs.isTabVisible(current) or not self.tabs.isTabEnabled(current):
@@ -1121,7 +1132,7 @@ class MainWindow(W.QMainWindow):
         self.reception_lan.pump()
         self.reception_view.set_reception_mode(self.reception_lan.mode=='reception')
         state=self.reception_lan.state()
-        visible=state['enabled'] and 'reception.control' in self.permissions and not self.administrator_mode
+        visible='reception.control' in self.permissions and not self.administrator_mode and not self.security_mode
         self.tabs.setTabVisible(self.reception_index,visible)
         self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
@@ -1282,8 +1293,8 @@ class MainWindow(W.QMainWindow):
                 self.seen_events.add(identity)
                 notified=f"; powiadomiono: {label(event['recipient_type'])} ({label(event['notification_status'])})" if event.get('recipient_type') else ''
                 person='' if self.service_mode else f" · osoba={event.get('subject_user_id')}"
-                text=f"{event['created_at']} · {label(event['event_type'])}{person} · {details_text(event['details_json'])}{notified}"
-                kind='success' if event['event_type']=='access_granted' else ('error' if event['severity'] in ('warning','error') or event['event_type']=='access_denied' else 'technical')
+                text=f"{display_timestamp(event['created_at'])} · {label(event['event_type'])}{person} · {details_text(event['details_json'])}{notified}"
+                kind='success' if event['event_type']=='access_granted' else ('success' if event['event_type']=='antispoof_checked' and 'Zaakceptowana' in details_text(event['details_json']) else ('success' if event['event_type']=='presentation_checked' and 'Problem z kadrem: nie' in details_text(event['details_json']) else ('error' if event['severity'] in ('warning','error') or event['event_type']=='access_denied' else 'technical')))
                 self.log(text,kind,service_event=event['event_type'] if self.service_mode else None)
             if role_changed:
                 self.reception_lan.last_subscribe=0

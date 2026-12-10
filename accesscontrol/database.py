@@ -6,7 +6,7 @@ import re
 import numpy as np
 from contextlib import contextmanager
 import pyodbc
-from .config import DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT, effective_settings
+from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT, effective_settings
 from .power import power_event_details, POWER_EVENTS
 from .demo_roles import SERVICE_EVENTS, SECURITY_ALERTS
 from .face_conflicts import check_face_conflicts, name_key
@@ -24,6 +24,41 @@ def escape_odbc(value):
     return '{' + str(value).replace('}', '}}') + '}'
 
 
+def write_sql_diagnostic(config, stage, error):
+    """Persist safe connection metadata; never write passwords or full DSNs."""
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    path=APP_DIR/'sql-connection.log'
+    cfg=dict(config or {})
+    try: drivers=', '.join(pyodbc.drivers()) or '(brak wykrytych sterowników)'
+    except Exception: drivers='(nie można odczytać listy sterowników)'
+    lines=[
+        datetime.now().astimezone().isoformat(timespec='seconds')+' SQL connection failure',
+        'stage='+str(stage),
+        'server='+str(cfg.get('server','')),
+        'database='+str(cfg.get('database','')),
+        'driver='+str(cfg.get('driver','ODBC Driver 18 for SQL Server')),
+        'integrated='+str(bool(cfg.get('integrated',True))),
+        'trust_certificate='+str(bool(cfg.get('trust_certificate',False))),
+        'username='+str(cfg.get('username','')),
+        'installed_drivers='+drivers,
+        'exception_type='+type(error).__name__,
+        'exception='+str(error),
+        '',
+    ]
+    with path.open('a',encoding='utf-8',buffering=1) as trace: trace.write('\n'.join(lines))
+    return path
+
+
+def sql_failure_reason(error):
+    text=str(error).lower()
+    if 'driver' in text and ('not found' in text or 'does not exist' in text): return 'brak zainstalowanego sterownika ODBC'
+    if 'login failed' in text or 'password' in text or 'authentication' in text: return 'odrzucone logowanie lub niepoprawne dane uwierzytelniające'
+    if 'certificate' in text or 'ssl' in text or 'tls' in text: return 'problem z certyfikatem/TLS'
+    if 'timeout' in text or 'timed out' in text: return 'przekroczony czas połączenia — serwer, zapora lub port'
+    if 'server' in text and ('not found' in text or 'does not exist' in text or 'unreachable' in text): return 'serwer SQL jest niedostępny albo nazwa jest niepoprawna'
+    return 'sterownik SQL zwrócił błąd — szczegóły poniżej'
+
+
 class Database:
     def __init__(self, config, password=''):
         self.config = dict(config)
@@ -38,8 +73,13 @@ class Database:
             parts['Trusted_Connection'] = 'yes'
         else:
             parts.update(UID=cfg['username'], PWD=self.password)
-        connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
-                                    timeout=5, autocommit=autocommit)
+        try:
+            connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
+                                        timeout=5, autocommit=autocommit)
+        except Exception as exc:
+            path=write_sql_diagnostic(cfg,'master' if master else 'database',exc)
+            reason=sql_failure_reason(exc)
+            raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
         connection.timeout = 10
         return connection
 
@@ -646,7 +686,10 @@ class Database:
                     VALUES (?,?,?,?,?,?)''',aid,obs['camera_id'],obs.get('user_id'),obs.get('cosine'),obs.get('face_count',0),obs['result'])
             for obs in observations:
                 if 'presentation' in obs:
-                    self.event(cur,'presentation_checked',obs['presentation'],attempt=aid,camera=obs['camera_id'])
+                    presentation=obs['presentation']
+                    problem=bool(presentation.get('quality_issue') or presentation.get('border_detected'))
+                    self.event(cur,'presentation_checked',presentation,attempt=aid,camera=obs['camera_id'],
+                               severity='warning' if problem else 'info')
                 if 'antispoof' in obs:
                     self.event(cur,'antispoof_checked',obs['antispoof'],attempt=aid,camera=obs['camera_id'],
                                severity='warning' if obs['antispoof']['state']!='live' else 'info')

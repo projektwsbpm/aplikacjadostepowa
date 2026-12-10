@@ -61,10 +61,10 @@ def validate_policy(policy):
         year=str(int(year)); overrides[year]=[]
         if not isinstance(items,list) or len(items)>366: raise ValueError('Nieprawidłowe wyjątki świąteczne.')
         for item in items:
-            if not isinstance(item,dict) or item.get('date','')[:4]!=year: raise ValueError('Nieprawidłowa data święta.')
+            if not isinstance(item,dict) or set(item)-{'date','mode','start','end','name'} or item.get('date','')[:4]!=year: raise ValueError('Nieprawidłowa data święta.')
             date.fromisoformat(item['date']); mode=item.get('mode')
             if mode not in ('workday','weekend','custom'): raise ValueError('Nieprawidłowy typ święta.')
-            clean={'date':item['date'],'mode':mode}
+            clean={'date':item['date'],'mode':mode,'name':item.get('name','Święto ustawowe')}
             if mode=='custom':
                 clean.update(start=item.get('start','08:00'),end=item.get('end','12:00'))
                 minutes(clean['start']);minutes(clean['end'],True)
@@ -112,7 +112,7 @@ def available(policies, controller, now=None):
         return False
 
 
-def download_polish_holidays(year):
+def download_polish_holidays_named(year):
     """Explicit network action only; the validated calendar is saved for offline operation."""
     year=int(year)
     if not 2000<=year<=2100: raise ValueError('Rok poza zakresem 2000–2100.')
@@ -130,8 +130,15 @@ def download_polish_holidays(year):
         if item.get('countryCode') not in (None,'PL'): raise ValueError('Kalendarz nie dotyczy Polski.')
         types=item.get('types',item.get('holidayTypes',[]))
         if (item.get('global',item.get('nationalHoliday',True)) is True) and ('Public' in types or 'Public' not in item):
-            values.append(item['date'])
-    if f'{year}-01-01' not in values: raise ValueError('Niepełny kalendarz świąt publicznych.')
+            values.append({'date':item['date'],'name':item.get('localName') or item.get('name') or 'Święto ustawowe'})
+    dates=[item['date'] for item in values]
+    if f'{year}-01-01' not in dates: raise ValueError('Niepełny kalendarz świąt publicznych.')
     # Poland's national public holiday on 24 December applies from 2025.
-    if year>=2025: values.append(f'{year}-12-24')
-    return validate_policy({'calendar':{str(year):values}})['calendar'][str(year)]
+    if year>=2025: values.append({'date':f'{year}-12-24','name':'Wigilia Bożego Narodzenia'})
+    validate_policy({'calendar':{str(year):[item['date'] for item in values]}})
+    return values
+
+
+def download_polish_holidays(year):
+    """Backward-compatible date-only holiday list."""
+    return [item['date'] for item in download_polish_holidays_named(year)]

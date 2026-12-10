@@ -2,7 +2,7 @@
 import threading
 from datetime import datetime, time, timedelta, timezone
 from PySide6 import QtCore as C, QtWidgets as W
-from .polish import label, details_text
+from .polish import label, details_text, display_timestamp
 
 
 def utc_date_bounds(start, end):
@@ -132,7 +132,7 @@ class EventHistoryDialog(W.QDialog):
         colors={'error':'#f87171','warning':'#facc15','info':'#60a5fa'}
         from PySide6.QtGui import QColor
         for i,event in enumerate(records):
-            stamp=event['created_at'].replace(tzinfo=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M:%S')
+            stamp=display_timestamp(event['created_at'])
             notified=label(event['recipient_type'])+' ('+label(event['notification_status'])+')' if event.get('recipient_type') else ''
             values=[stamp,label(event['event_type']),label(event['severity']),str(event.get('subject_user_id') or ''),details_text(event['details_json']),notified]
             for j,value in enumerate(values):

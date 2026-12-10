@@ -1,5 +1,6 @@
 """Polish presentation labels; persisted identifiers remain language-independent."""
 import json
+from datetime import datetime, timezone
 
 SETTING_LABELS = {
     'antispoof_threshold':'Próg antyspoofingu (wynik modelu 0,50–0,99)',
@@ -160,6 +161,7 @@ ERRORS = {
 LABELS.update({
     'controller_unavailable':'Manipulator niedostępny według harmonogramu',
     'availability_changed':'Zmieniono harmonogram dostępności',
+    'sql_connection_failed':'Nie udało się połączyć z SQL — szczegóły zapisano w sql-connection.log',
     'service_console_started':'Uruchomiono tryb serwisowy PIN-em',
     'service_pin_auth_started':'Rozpoczęto logowanie do trybu serwisowego',
     'service_console_exited':'Zakończono tryb serwisowy',
@@ -180,6 +182,17 @@ def label(value):
     return LABELS.get(str(value),str(value))
 
 
+def display_timestamp(value):
+    """Render event timestamps to whole local seconds, never microseconds."""
+    if isinstance(value,str):
+        try: value=datetime.fromisoformat(value.replace('Z','+00:00'))
+        except ValueError: return value.split('.')[0]
+    if isinstance(value,datetime):
+        if value.tzinfo is None: value=value.replace(tzinfo=timezone.utc)
+        return value.astimezone().strftime('%Y-%m-%d %H:%M:%S')
+    return str(value).split('.')[0]
+
+
 def details_text(value):
     if isinstance(value,str):
         try:
@@ -197,6 +210,8 @@ def details_text(value):
         return ', '.join(details_text(v) for v in value)
     if isinstance(value,bool):
         return 'tak' if value else 'nie'
+    if isinstance(value,float):
+        return f'{value:.2f}'
     return '' if value is None else label(value)
 
 

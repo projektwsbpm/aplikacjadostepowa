@@ -95,6 +95,8 @@ jobs:
     needs: [windows, unix]
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout repository for release target
+        uses: actions/checkout@v4
       - name: Download Windows onefile package
         uses: actions/download-artifact@v4
         with:

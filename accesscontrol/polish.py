@@ -90,6 +90,7 @@ LABELS = {
     'method':'Metoda','decision':'Decyzja','reason_code':'Powód','reason':'Powód',
     'reception_security_called':'Recepcja wezwała ochronę',
     'reception_bell':'Dzwonek do recepcji', 'reception_intercom':'Interkom recepcji',
+    'reception_intercom_ended':'Zakończono rozmowę z recepcją',
     'reception_door_opened':'Recepcja otworzyła drzwi (symulacja)',
     'active':'Aktywna','blocked':'Zablokowana','deleted':'Usunięta','face':'Twarz','pin':'PIN','face_pin':'Twarz i PIN',
     'granted':'Zatwierdzono','denied':'Odmowa','pending':'Oczekiwanie','retry':'Ponowna próba','error':'Błąd','interrupted':'Przerwano',

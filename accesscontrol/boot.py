@@ -56,27 +56,32 @@ def boot_system(config, password, report):
     except Exception as exc:
         report('Sprawdzanie kamer: '+str(exc),'error')
     models_ok=False
-    report('BOOT: wczytywanie i rozgrzewanie YuNet, SFace i antyspoofingu…','technical')
+    report('BOOT: wczytywanie YuNet, SFace i antyspoofingu…','technical')
     try:
         target=service or AccessService(None,config)
         target.load_models()
         sample=np.zeros((160,160,3),dtype=np.uint8)
         target.engine.extract_details(sample)
-        # Execute the recognition network too, not just its detector.
+        # Warm the recognition network and anti-spoofing model silently.
         target.engine.recognizer.feature(np.zeros((112,112,3),dtype=np.uint8))
         target.antispoof.evaluate(sample,(40,40,60,60),0.8)
         models_ok=True
-        report('Modele wczytane i rozgrzane.','success')
+        report('Modele wczytane.','success')
         if service and service.cameras:
-            report('BOOT: próbna analiza obrazu z kamer (bez decyzji dostępowej)…','technical')
+            report('BOOT: sprawdzanie kamer…','technical')
             for camera in service.cameras:
                 try:
-                    result=service.enrollment_sample(camera.device['id'])
-                    report('BOOT: próbna analiza zakończona — '+result['diagnostic'],'info')
-                except Exception as exc:
-                    report('BOOT: próbna analiza nie powiodła się dla '+camera.device['name']+': '+str(exc),'warning')
+                    # One silent probe lets the camera/engine settle before the
+                    # first real access attempt. Boot reports only the simple
+                    # result, never enrollment diagnostics.
+                    probe=service.enrollment_sample(camera.device['id'])
+                    status='OK' if probe.get('count')==1 and probe.get('embedding') is not None else 'Nie wykryto'
+                except Exception:
+                    status='Nie wykryto'
+                report(f"BOOT: kamera {camera.device['name']}: {status}",
+                       'success' if status=='OK' else 'warning')
         elif service:
-            report('BOOT: próbna analiza pominięta — brak uruchomionych kamer.','warning')
+            report('BOOT: sprawdzanie kamer: Nie wykryto','warning')
     except Exception as exc:
         report('Modele niedostępne: '+str(exc),'error')
     return dict(db=db if service else None,service=service,devices=devices,models_ok=models_ok)

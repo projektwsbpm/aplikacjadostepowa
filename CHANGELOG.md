@@ -2,6 +2,7 @@
 
 - Use a more permissive YuNet threshold during face enrollment, while continuing to assess and save template quality from the original camera frame.
 - After model warm-up, run a non-access diagnostic scan on each configured camera and log the result without creating an access attempt.
+- Keep boot model handling to loading only and report camera availability as a simple `OK` / `Nie wykryto` check.
 - Prevent the availability calendar from changing month when the mouse wheel is used over it.
 - Lower the YuNet face-box detection gate for both enrollment and access on soft laptop-camera images; recognition score and anti-spoofing thresholds remain unchanged.
 - INT-01: allow reception to end an intercom call without opening the door.

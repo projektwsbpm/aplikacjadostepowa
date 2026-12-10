@@ -198,6 +198,7 @@ class SecurityView(W.QWidget):
 
 class ReceptionView(W.QWidget):
     action=C.Signal(str)
+    leave_mode=C.Signal()
 
     def __init__(self):
         super().__init__()
@@ -220,10 +221,17 @@ class ReceptionView(W.QWidget):
         self.security.clicked.connect(lambda:self.action.emit('security'))
         layout.addLayout(row)
         layout.addWidget(W.QLabel('Głos wymaga połączenia dwóch komputerów LAN. Otwarcie drzwi i powiadomienia ochrony: symulacja.'))
+        self.leave_button=W.QPushButton('Wyłącz tryb recepcji')
+        self.leave_button.clicked.connect(self.leave_mode.emit)
+        self.leave_button.hide()
+        layout.addWidget(self.leave_button)
         self._intercom_active=False
         self.intercom.clicked.connect(self.toggle_intercom)
         self.open_door.clicked.connect(lambda:self.action.emit('open'))
         self.set_call(None,False)
+
+    def set_reception_mode(self,enabled):
+        self.leave_button.setVisible(bool(enabled))
 
     def toggle_intercom(self):
         self.action.emit('end' if self._intercom_active else 'intercom')

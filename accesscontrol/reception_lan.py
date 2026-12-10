@@ -164,6 +164,10 @@ class ReceptionLAN(C.QObject):
             if not isinstance(db,ResilientDatabase):return
             op=self.peer_operator
             action,call_id=message.get('action'),message.get('call_id')
+            if action=='intercom':
+                # Acknowledge the real-time part before the SQL audit/refresh
+                # completes; the reception station can open its audio path.
+                self.command({'type':'result','action':'intercom','pending':True})
             epoch=self.epoch
             def work():
                 try:return dict(action=db.reception_action(op,call_id,action))
@@ -186,6 +190,9 @@ class ReceptionLAN(C.QObject):
         elif kind=='result' and self.mode=='reception':
             self.awaiting=0
             if message.get('error'):
+                if self.remote.get('call'):
+                    self.remote=dict(self.remote,call=dict(self.remote['call'],intercom=False))
+                self.audio.stop()
                 w.log('Recepcja: '+message['error'],'error')
                 w.reception_view.status.setText(message['error'])
             elif message.get('action')=='security':
@@ -206,9 +213,17 @@ class ReceptionLAN(C.QObject):
     def action(self,action):
         state=self.state()
         if self.mode!='reception' or not state.get('call') or self.awaiting:return False
+        if action=='intercom':
+            # Start the local audio path immediately. The controller still
+            # authorizes and records the action in the background, so a slow
+            # SQL refresh cannot add seconds to the conversation start.
+            self.remote=dict(self.remote,call=dict(state['call'],intercom=True))
+            self.remote_at=time.monotonic()
         sent=self.command({'type':'action','operator':self.window.operator,
                            'call_id':state['call']['id'],'action':action})
         if sent:self.awaiting=time.monotonic()+5
+        elif action=='intercom':
+            self.remote=dict(self.remote,call=dict(state['call'],intercom=False))
         return sent
 
     def pump(self):

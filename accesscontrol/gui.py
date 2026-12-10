@@ -193,9 +193,10 @@ class MainWindow(W.QMainWindow):
         self.security_index=self.tabs.addTab(self.security_view,'Ochrona')
         self.reception_view=ReceptionView()
         self.reception_view.action.connect(self.reception_action)
+        self.reception_view.leave_mode.connect(self.stop_reception_lan)
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
         self.availability_view=AvailabilityView(self)
-        self.availability_index=self.tabs.addTab(self.availability_view,'Dostępność')
+        self.availability_index=self.tabs.addTab(self.availability_view,'Harmonogram pracy manipulatora')
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)
@@ -654,7 +655,7 @@ class MainWindow(W.QMainWindow):
         body.addWidget(self.service_config_group)
         self.lan_group=W.QGroupBox('Recepcja i interkom — dwa komputery LAN')
         lan_form=W.QFormLayout(self.lan_group)
-        self.lan_mode=choices([('Wyłączone (lokalne demo)','off'),('Komputer przy wejściu','controller'),
+        self.lan_mode=choices([('Wyłączone (lokalne demo)','off'),('Manipulator (komputer przy wejściu)','controller'),
                                ('Komputer recepcji','reception')],self.config.get('intercom_mode','off'))
         self.lan_host=W.QLineEdit(self.config.get('intercom_host',''))
         self.lan_host.setPlaceholderText('Automatyczne wykrywanie — pozostaw puste')
@@ -830,7 +831,9 @@ class MainWindow(W.QMainWindow):
                               (self.availability_index,not restricted and 'settings.manage' in self.permissions)):
             self.tabs.setTabVisible(index,visible)
             self.tabs.setTabEnabled(index,visible)
-        reception_only=(self.reception_lan.mode=='reception' and 'reception.control' in self.permissions)
+        reception_only=(self.reception_lan.mode == 'reception'
+                        and self.config.get('intercom_mode') == 'reception'
+                        and 'reception.control' in self.permissions)
         if reception_only:
             for index in range(self.tabs.count()):
                 self.tabs.setTabVisible(index,index==self.reception_index)
@@ -1091,16 +1094,21 @@ class MainWindow(W.QMainWindow):
             self.config=cfg
             self.reception_lan.start(mode,host,self.lan_port.value(),token)
             self.lan_status.setText('Uruchamianie połączenia…' if mode!='off' else 'Połączenie wyłączone')
+            self.apply_permissions()
         except Exception as exc:
             warning(self,'Interkom LAN',str(exc))
 
     def stop_reception_lan(self):
         self.reception_lan.stop()
         self.lan_status.setText('Rozłączono')
+        self.config=dict(self.config,intercom_mode='off')
+        self.persist_config(self.config)
+        self.apply_permissions()
         self.update_reception()
 
     def update_reception(self):
         self.reception_lan.pump()
+        self.reception_view.set_reception_mode(self.reception_lan.mode=='reception')
         state=self.reception_lan.state()
         visible=state['enabled'] and 'reception.control' in self.permissions and not self.administrator_mode
         self.tabs.setTabVisible(self.reception_index,visible)

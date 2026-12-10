@@ -300,7 +300,13 @@ class AccessService:
                 reason='Brak aktualnego obrazu. Sprawdź kamerę, USB i dostęp do kamery w Windows.'
             resolution='brak'
         else:
-            count,embedding,boxes=self.engine.extract_details(frame,enrollment=True)
+            enrollment_extract=getattr(self.engine,'extract_enrollment_details',None)
+            if enrollment_extract is None:
+                # Keep lightweight engine substitutes and older integrations
+                # compatible; only the real FaceEngine provides the tuned path.
+                count,embedding,boxes=self.engine.extract_details(frame)
+            else:
+                count,embedding,boxes=enrollment_extract(frame)
             resolution=f'{frame.shape[1]} × {frame.shape[0]}'
             import cv2
             grey=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)

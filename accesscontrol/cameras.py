@@ -196,6 +196,10 @@ class FaceEngine:
                 raise ValueError('Invalid face embedding')
             return 1,embedding/norm,boxes
 
+    def extract_enrollment_details(self, frame):
+        """Use enrollment-tuned detection without changing the general engine API."""
+        return self.extract_details(frame,enrollment=True)
+
     def observe(self, frame, camera_id, templates, settings):
         count,embedding,boxes=self.extract_details(frame)
         obs=dict(camera_id=camera_id,face_count=count,result='multiple_faces' if count>1 else 'no_face')

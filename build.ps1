@@ -51,7 +51,7 @@ foreach ($bundle in @('FaceAccessControl-Directory','FaceAccessMonitor-Directory
     Copy-Item models/* (Join-Path "dist/$bundle" 'models') -Force
     Copy-Item sounds/* (Join-Path "dist/$bundle" 'sounds') -Force
     Copy-Item docs/offline-and-monitor.md,docs/recepcja-interkom.md,docs/dodatkowe-funkcje.md,docs/Face_Access_Control_Funkcje_Planowane.docx,docs/Face_Access_Control_Instrukcja_Uzytkownika.docx (Join-Path "dist/$bundle" 'docs') -Force
-    Copy-Item README.md,THIRD_PARTY_NOTICES.md (Join-Path "dist/$bundle") -Force
+    Copy-Item README.md,THIRD_PARTY_NOTICES.md "dist/$bundle" -Force
 }
 Compress-Archive -Path dist/FaceAccessControl-Directory,dist/FaceAccessMonitor-Directory -DestinationPath dist/FaceAccessControl-Windows-Directory.zip -Force
 Write-Host 'Built dist/FaceAccessControl-Windows.zip and dist/FaceAccessControl-Windows-Directory.zip'

@@ -200,7 +200,7 @@ class AccessService:
                             # A confirmed physical border is a presentation
                             # attack signal even when PAD incorrectly says live.
                             border_rejected |= inspection.get('border_confirmed',False)
-                            if obs['antispoof']['state']=='spoof':
+                            if obs['antispoof']['state']=='spoof' or (obs['antispoof']['state']!='live' and not progress):
                                 if pad_stop_at is None:
                                     pad_stop_at=time.monotonic()+0.5
                         gate_obs=obs

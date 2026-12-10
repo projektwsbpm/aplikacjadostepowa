@@ -6,7 +6,8 @@ import uuid
 from urllib.request import urlopen
 
 ALL = '*'
-DEFAULT = dict(days=list(range(7)), start='00:00', end='24:00', holidays=False, calendar={}, closed=[])
+DEFAULT = dict(days=list(range(7)), start='00:00', end='24:00', holidays=False, calendar={}, closed=[],
+               weekly={}, holiday_overrides={})
 
 
 def minutes(value, end=False):
@@ -42,8 +43,35 @@ def validate_policy(policy):
             clean.append(d.isoformat())
         calendar[year]=sorted(set(clean))
     if not isinstance(p['closed'],list) or len(p['closed'])>3660: raise ValueError('Nieprawidłowe wyłączenia dni.')
+    weekly={}
+    source=p.get('weekly') or {}
+    for day in range(7):
+        value=source.get(str(day),{}) if isinstance(source,dict) else {}
+        if not value:
+            value={'enabled': day in days, 'start': p['start'], 'end': p['end']}
+        if not isinstance(value,dict) or set(value)-{'enabled','start','end'}: raise ValueError('Nieprawidłowy harmonogram tygodniowy.')
+        if type(value.get('enabled')) is not bool: raise ValueError('Nieprawidłowy dzień tygodnia.')
+        minutes(value.get('start','00:00'));minutes(value.get('end','24:00'),True)
+        if minutes(value['start'])==minutes(value['end'],True): raise ValueError('Godziny rozpoczęcia i zakończenia nie mogą być równe.')
+        weekly[str(day)]={'enabled':value['enabled'],'start':value['start'],'end':value['end']}
+    overrides={}
+    raw_overrides=p.get('holiday_overrides') or {}
+    if not isinstance(raw_overrides,dict): raise ValueError('Nieprawidłowe wyjątki świąteczne.')
+    for year,items in raw_overrides.items():
+        year=str(int(year)); overrides[year]=[]
+        if not isinstance(items,list) or len(items)>366: raise ValueError('Nieprawidłowe wyjątki świąteczne.')
+        for item in items:
+            if not isinstance(item,dict) or item.get('date','')[:4]!=year: raise ValueError('Nieprawidłowa data święta.')
+            date.fromisoformat(item['date']); mode=item.get('mode')
+            if mode not in ('workday','weekend','custom'): raise ValueError('Nieprawidłowy typ święta.')
+            clean={'date':item['date'],'mode':mode}
+            if mode=='custom':
+                clean.update(start=item.get('start','08:00'),end=item.get('end','12:00'))
+                minutes(clean['start']);minutes(clean['end'],True)
+            overrides[year].append(clean)
     return dict(days=sorted(set(days)),start=p['start'],end=p['end'],holidays=p['holidays'],calendar=calendar,
-                closed=sorted(set(date.fromisoformat(d).isoformat() for d in p['closed'])))
+                closed=sorted(set(date.fromisoformat(d).isoformat() for d in p['closed'])),weekly=weekly,
+                holiday_overrides=overrides)
 
 
 def available(policies, controller, now=None):
@@ -57,16 +85,26 @@ def available(policies, controller, now=None):
         current=now.date(); minute=now.hour*60+now.minute
         start,end=minutes(p['start']),minutes(p['end'],True)
         if current.isoformat() in p['closed']: return False
-        if p['holidays']:
+        override=next((x for x in p.get('holiday_overrides',{}).get(str(current.year),[]) if x['date']==current.isoformat()),None)
+        if override:
+            if override['mode']=='weekend': schedule=p['weekly']['5']
+            elif override['mode']=='custom': start,end=minutes(override['start']),minutes(override['end'],True); schedule={'enabled':True}
+            else: schedule=p['weekly'][str(current.weekday())]
+        else:
+            schedule=p['weekly'][str(current.weekday())]
+        if not override and p['holidays']:
             dates=p['calendar'].get(str(current.year))
-            # Missing year never silently bypasses an enabled holiday policy.
             if dates is None or current.isoformat() in dates: return False
+        if override and override['mode']=='custom':
+            return start<=minute<end
+        if not schedule.get('enabled'): return False
+        start,end=minutes(schedule['start']),minutes(schedule['end'],True)
         if start<end:
-            return current.weekday() in p['days'] and start<=minute<end
+            return start<=minute<end
         # Overnight window is attributed to the day it began.
-        if minute>=start: return current.weekday() in p['days']
+        if minute>=start: return True
         previous=current-timedelta(days=1)
-        if minute>=end or previous.weekday() not in p['days'] or previous.isoformat() in p['closed']: return False
+        if minute>=end or not p['weekly'][str(previous.weekday())].get('enabled') or previous.isoformat() in p['closed']: return False
         if p['holidays']:
             dates=p['calendar'].get(str(previous.year))
             if dates is None or previous.isoformat() in dates: return False
@@ -79,13 +117,20 @@ def download_polish_holidays(year):
     """Explicit network action only; the validated calendar is saved for offline operation."""
     year=int(year)
     if not 2000<=year<=2100: raise ValueError('Rok poza zakresem 2000–2100.')
-    with urlopen(f'https://nagerholidays.com/api/v4/Holidays/PL/{year}',timeout=12) as response:
+    # Prefer the legacy endpoint for compatibility, then use the official
+    # endpoint when the mirror responds with 403/another HTTP error.
+    try:
+        response=urlopen(f'https://nagerholidays.com/api/v4/Holidays/PL/{year}',timeout=12)
+    except Exception:
+        response=urlopen(f'https://date.nager.at/api/v3/PublicHolidays/{year}/PL',timeout=12)
+    with response:
         payload=json.loads(response.read(256_001))
     if not isinstance(payload,list) or not 1<=len(payload)<=366: raise ValueError('Nieprawidłowa odpowiedź kalendarza świąt.')
     values=[]
     for item in payload:
-        if item.get('countryCode')!='PL': raise ValueError('Kalendarz nie dotyczy Polski.')
-        if item.get('nationalHoliday') is True and 'Public' in item.get('holidayTypes',[]):
+        if item.get('countryCode') not in (None,'PL'): raise ValueError('Kalendarz nie dotyczy Polski.')
+        types=item.get('types',item.get('holidayTypes',[]))
+        if (item.get('global',item.get('nationalHoliday',True)) is True) and ('Public' in types or 'Public' not in item):
             values.append(item['date'])
     if f'{year}-01-01' not in values: raise ValueError('Niepełny kalendarz świąt publicznych.')
     # Poland's national public holiday on 24 December applies from 2025.

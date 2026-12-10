@@ -161,6 +161,7 @@ LABELS.update({
     'controller_unavailable':'Manipulator niedostępny według harmonogramu',
     'availability_changed':'Zmieniono harmonogram dostępności',
     'service_console_started':'Uruchomiono tryb serwisowy PIN-em',
+    'service_pin_auth_started':'Rozpoczęto logowanie do trybu serwisowego',
     'service_console_exited':'Zakończono tryb serwisowy',
     'service_pin_cancelled':'Anulowano wpisywanie PIN-u serwisowego',
     'service_repair_succeeded':'Wykonano akcję naprawczą trybu serwisowego',

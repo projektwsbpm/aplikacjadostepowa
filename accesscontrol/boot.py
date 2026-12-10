@@ -49,7 +49,7 @@ def boot_system(config, password, report):
                 if snapshots and all(s.get('timestamp') for s in snapshots): break
                 time.sleep(0.1)
             for snapshot in service.snapshots(db.cache['settings']):
-                report('Kamera '+snapshot['device']['name']+': '+('odbiera obraz' if snapshot.get('timestamp') else 'brak obrazu'),
+                report('Kamera '+snapshot['device']['name']+': '+('Wykryto' if snapshot.get('timestamp') else 'Nie wykryto'),
                        'success' if snapshot.get('timestamp') else 'error')
         elif service:
             report('Kamery nie zostały jeszcze skonfigurowane.','error')
@@ -71,15 +71,20 @@ def boot_system(config, password, report):
             report('BOOT: sprawdzanie kamer…','technical')
             for camera in service.cameras:
                 try:
+                    # The camera check answers whether a frame is arriving;
+                    # face detection is only a silent warm-up probe and must
+                    # never turn a working camera into "Nie wykryto".
+                    snapshot=camera.snapshot()
+                    detected=bool(snapshot.get('timestamp'))
                     # One silent probe lets the camera/engine settle before the
                     # first real access attempt. Boot reports only the simple
                     # result, never enrollment diagnostics.
-                    probe=service.enrollment_sample(camera.device['id'])
-                    status='OK' if probe.get('frame') is not None else 'Nie wykryto'
+                    service.enrollment_sample(camera.device['id'])
+                    status='Sprawdzono' if detected else 'Nie wykryto'
                 except Exception:
-                    status='Nie wykryto'
+                    status='Sprawdzono' if locals().get('detected',False) else 'Nie wykryto'
                 report(f"BOOT: kamera {camera.device['name']}: {status}",
-                       'success' if status=='OK' else 'warning')
+                       'success' if status=='Sprawdzono' else 'warning')
         elif service:
             report('BOOT: sprawdzanie kamer: Nie wykryto','warning')
     except Exception as exc:

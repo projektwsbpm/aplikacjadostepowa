@@ -960,6 +960,7 @@ class MainWindow(W.QMainWindow):
         if self.busy or (self.service and self.service.pending):return
         status,color,_=self.service_health()
         self.reset_timer.stop();self.service_pin_prompt=True
+        self.service_audit('service_pin_auth_started')
         self.display(status+'\nPIN serwisowy',color);self.pin_input.clear();self.pin_panel.show();self.apply_permissions();self.pin_input.setFocus()
 
     def service_audit(self,kind,recipients=()):

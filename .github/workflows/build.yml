@@ -73,8 +73,8 @@ jobs:
         include:
           - os: ubuntu-24.04
             name: Ubuntu
-          - os: macos-15
-            name: macOS
+          - os: macos-15-intel
+            name: macOS-Intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
       - name: Download macOS package
         uses: actions/download-artifact@v4
         with:
-          name: FaceAccessControl-macOS
+          name: FaceAccessControl-macOS-Intel
           path: release
       - name: Publish manual GitHub Release
         env:

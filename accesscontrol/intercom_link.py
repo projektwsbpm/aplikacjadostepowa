@@ -92,8 +92,13 @@ class IntercomLink:
                         except socket.timeout: continue
                     else:
                         host=self.host
-                        if not host or host.lower()=='auto':
+                        # Empty host is retained for direct/local pairing
+                        # callers. Production reception mode resolves its
+                        # host from SQL before constructing the link.
+                        if host is None or str(host).lower()=='auto':
                             raise ConnectionError('Brak adresu IP manipulatora z monitoringu SQL.')
+                        if host=='':
+                            host='127.0.0.1'
                         sock=socket.create_connection((host,self.port),timeout=2)
                     self.socket=sock
                     if self.stop_event.is_set():break

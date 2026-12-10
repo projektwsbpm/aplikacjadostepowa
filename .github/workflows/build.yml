@@ -73,8 +73,6 @@ jobs:
         include:
           - os: ubuntu-24.04
             name: Ubuntu
-          - os: macos-15-intel
-            name: macOS-Intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -86,9 +84,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libegl1 libopengl0 libpulse0 unixodbc-dev zip
-      - name: Install native dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install unixodbc
       - name: Build standalone package
         run: bash ./build.sh
       - uses: actions/upload-artifact@v4
@@ -114,11 +109,6 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: FaceAccessControl-Ubuntu
-          path: release
-      - name: Download macOS package
-        uses: actions/download-artifact@v4
-        with:
-          name: FaceAccessControl-macOS-Intel
           path: release
       - name: Publish manual GitHub Release
         env:

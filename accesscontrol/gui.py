@@ -830,6 +830,12 @@ class MainWindow(W.QMainWindow):
                               (self.availability_index,not restricted and 'settings.manage' in self.permissions)):
             self.tabs.setTabVisible(index,visible)
             self.tabs.setTabEnabled(index,visible)
+        reception_only=(self.reception_lan.mode=='reception' and 'reception.control' in self.permissions)
+        if reception_only:
+            for index in range(self.tabs.count()):
+                self.tabs.setTabVisible(index,index==self.reception_index)
+                self.tabs.setTabEnabled(index,index==self.reception_index)
+            self.tabs.setCurrentIndex(self.reception_index)
         self.update_reception()
         current=self.tabs.currentIndex()
         if current<0 or not self.tabs.isTabVisible(current) or not self.tabs.isTabEnabled(current):
@@ -867,7 +873,7 @@ class MainWindow(W.QMainWindow):
         self.terminal.setVisible(not service_mode and (self.booting or bootstrap or 'diagnostics.view' in self.permissions))
         self.service_terminal.setVisible(service_mode)
         self.service_banner.setVisible(service_mode or self.service_console_active)
-        self.controller_hint.setText('4 / 6 — błędy; 0 — wyjście' if self.service_console_active else 'Podaj PIN serwisowy' if self.service_pin_prompt else 'Kliknij manipulator, aby wykonać skan testowy.' if service_mode else 'Symulowany kontroler ścienny')
+        self.controller_hint.setText('2 / 8 — akcja naprawcza · 4 / 6 — błędy · 0 — wyjście' if self.service_console_active else 'Podaj PIN serwisowy' if self.service_pin_prompt else 'Kliknij manipulator, aby sprawdzić diagnostykę.' if service_mode else 'Symulowany kontroler ścienny')
         self.connection_label.setVisible(not self.security_mode)
         self.battery_label.setVisible(not self.security_mode)
         self.mode_label.setVisible(not self.security_mode)
@@ -891,8 +897,8 @@ class MainWindow(W.QMainWindow):
         kind=event.type()
         if kind not in (C.QEvent.KeyPress,C.QEvent.KeyRelease):return super().eventFilter(obj,event)
         key=event.key()
-        if self.service_console_active and key in (C.Qt.Key_4,C.Qt.Key_6,C.Qt.Key_0):
-            if kind==C.QEvent.KeyPress and not event.isAutoRepeat():self.navigate_service({C.Qt.Key_4:-1,C.Qt.Key_6:1,C.Qt.Key_0:0}[key])
+        if self.service_console_active and key in (C.Qt.Key_2,C.Qt.Key_4,C.Qt.Key_6,C.Qt.Key_8,C.Qt.Key_0):
+            if kind==C.QEvent.KeyPress and not event.isAutoRepeat():self.navigate_service({C.Qt.Key_2:-2,C.Qt.Key_4:-1,C.Qt.Key_6:1,C.Qt.Key_8:2,C.Qt.Key_0:0}[key])
             return True
         if key!=C.Qt.Key_Space:return super().eventFilter(obj,event)
         if event.isAutoRepeat():return True
@@ -990,11 +996,38 @@ class MainWindow(W.QMainWindow):
     def navigate_service(self,step):
         if not self.service_console_active:return
         if step==0:self.exit_service_console();return
+        if step in (-2,2):
+            self.repair_service(step==2)
+            return
         status,color,errors=self.service_health();self.service_errors=errors
         if errors:
             self.service_error_index=(self.service_error_index+(step or 0))%len(errors)
             self.display(f'{self.service_error_index+1}/{len(errors)} · '+errors[self.service_error_index],color)
         else:self.display(status,color)
+        self.apply_permissions()
+
+    def repair_service(self,next_action):
+        """Run a safe, contextual repair without starting a face access attempt."""
+        status,color,errors=self.service_health()
+        current=errors[self.service_error_index] if errors and self.service_error_index<len(errors) else ''
+        try:
+            if 'kamera' in current.lower() and self.service:
+                self.service.stop_cameras()
+                self.service.start_cameras(getattr(self,'devices',[]))
+                message='Ponownie uruchomiono kamery.'
+            elif ('model' in current.lower() or 'rozpoznawania' in current.lower()) and self.service:
+                self.service.load_models()
+                message='Ponownie wczytano modele.'
+            elif self.db:
+                self.db.health()
+                message='Ponownie sprawdzono SQL i kartę SD.'
+            else:
+                message='Brak dostępnego magazynu do naprawy.'
+            self.service_audit('service_repair_succeeded')
+            self.display(message,'#4ade80')
+        except Exception as exc:
+            self.service_audit('service_repair_failed')
+            self.display('Naprawa nieudana\n'+str(exc),'#f87171')
         self.apply_permissions()
 
     def exit_service_console(self):

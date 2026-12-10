@@ -160,11 +160,15 @@ def sface_model_identifier(recognizer_path):
 
 
 class FaceEngine:
+    # Laptop cameras often produce a soft but still usable face box. The
+    # recognition score and anti-spoof checks remain the access gates.
+    DETECTION_SCORE_THRESHOLD = 0.72
+
     def __init__(self, detector_path, recognizer_path):
         for path in (detector_path,recognizer_path):
             if not Path(path).is_file():
                 raise FileNotFoundError('Download the YuNet and SFace models first (python download_models.py).')
-        self.detector=cv2.FaceDetectorYN.create(str(detector_path),'',(640,480),0.9,0.3,5000)
+        self.detector=cv2.FaceDetectorYN.create(str(detector_path),'',(640,480),self.DETECTION_SCORE_THRESHOLD,0.3,5000)
         self.recognizer=cv2.FaceRecognizerSF.create(str(recognizer_path),'')
         self.identifier=sface_model_identifier(recognizer_path)
         self.lock=threading.Lock()
@@ -179,12 +183,12 @@ class FaceEngine:
             # Enrollment favors finding a usable face. Template quality is still
             # measured from the original frame and poor samples are discarded.
             if enrollment:
-                self.detector.setScoreThreshold(0.72)
+                self.detector.setScoreThreshold(self.DETECTION_SCORE_THRESHOLD)
             try:
                 _,faces=self.detector.detect(frame)
             finally:
                 if enrollment:
-                    self.detector.setScoreThreshold(0.9)
+                    self.detector.setScoreThreshold(self.DETECTION_SCORE_THRESHOLD)
             count=0 if faces is None else len(faces)
             boxes=[] if faces is None else [tuple(int(v) for v in face[:4]) for face in faces]
             if count!=1:

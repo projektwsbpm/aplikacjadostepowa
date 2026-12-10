@@ -161,6 +161,8 @@ LABELS.update({
     'availability_changed':'Zmieniono harmonogram dostępności',
     'service_console_started':'Uruchomiono tryb serwisowy PIN-em',
     'service_console_exited':'Zakończono tryb serwisowy',
+    'service_repair_succeeded':'Wykonano akcję naprawczą trybu serwisowego',
+    'service_repair_failed':'Akcja naprawcza trybu serwisowego nie powiodła się',
     'service_options_changed':'Zmieniono konfigurację trybu serwisowego i ochrony',
     'service_pin_locked':'PIN serwisowy nadal zablokowany',
     'service_console_disabled':'Próba uruchomienia wyłączonego trybu serwisowego — alert ochrony',

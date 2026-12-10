@@ -2,6 +2,19 @@
 
 - Use a more permissive YuNet threshold during face enrollment, while continuing to assess and save template quality from the original camera frame.
 - After model warm-up, run a non-access diagnostic scan on each configured camera and log the result without creating an access attempt.
+- Prevent the availability calendar from changing month when the mouse wheel is used over it.
+- Lower the YuNet face-box detection gate for both enrollment and access on soft laptop-camera images; recognition score and anti-spoofing thresholds remain unchanged.
+- INT-01: allow reception to end an intercom call without opening the door.
+- INT-02: probe local IPv4 broadcast addresses during automatic LAN discovery.
+- INT-03: publish the updated intercom state immediately after connection actions.
+- INT-04: keep the existing echo guard and reduce avoidable audio start buffering.
+- INT-05: show the role-specific connection message on the controller.
+- INT-06: restrict the reception workstation to the reception view while it is in reception mode.
+- INT-07: remove the bell timeout after an intercom call has been answered; ending the call is explicit.
+- SRV-01: retain audit records for successful and failed service-console attempts.
+- SRV-02: make service diagnostics check camera transport and image health without running a face access scan.
+- SRV-03: add contextual repair actions to service keys 2 and 8.
+- UI-01: keep the availability calendar from changing month on mouse-wheel use.
 
 ## 1.4.23
 

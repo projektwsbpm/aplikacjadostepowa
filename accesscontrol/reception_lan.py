@@ -100,7 +100,7 @@ class ReceptionLAN(C.QObject):
         if kind=='status':
             w.lan_status.setText(value)
         elif kind=='connected':
-            w.lan_status.setText('Połączono z drugim komputerem')
+            w.lan_status.setText('Połączono z recepcją' if self.mode=='controller' else 'Połączono z manipulatorem')
             self.peer_operator=None
             self.peer_bell_session=None
             self.bell_session=uuid.uuid4().hex
@@ -174,6 +174,13 @@ class ReceptionLAN(C.QObject):
                 if result.get('action')=='open':
                     w.display('Drzwi otwarte\nprzez recepcję (symulacja)','#4ade80')
                     w.reset_timer.start(int(w.settings['message_display_seconds']*1000))
+                elif result.get('action')=='intercom':
+                    # Publish the changed call state immediately; waiting for
+                    # the regular 200 ms pump must not make audio feel delayed.
+                    state=w.db.reception_state()
+                    self.command(dict(type='state',**state))
+                elif result.get('action')=='end':
+                    self.command(dict(type='state',enabled=True,call=None))
                 self.last_push=0
             w.run(work,done)
         elif kind=='result' and self.mode=='reception':
@@ -185,6 +192,13 @@ class ReceptionLAN(C.QObject):
                 w.log('Wezwano ochronę — powiadomienie symulowane.','info')
             elif message.get('action')=='open':
                 w.log('Otwarto drzwi do Recepcji — symulacja.','success')
+            elif message.get('action')=='end':
+                w.log('Zakończono rozmowę z wejściem. Drzwi pozostały zamknięte.','info')
+            elif message.get('action')=='intercom':
+                call=self.remote.get('call')
+                if call:
+                    self.remote=dict(self.remote,call=dict(call,intercom=True))
+                    self.remote_at=time.monotonic()
         elif kind=='audio_failed':
             self.stop_call_audio()
             w.log('Interkom: '+str(message.get('error','Błąd audio')),'error')

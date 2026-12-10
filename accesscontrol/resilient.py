@@ -431,7 +431,7 @@ class ResilientDatabase:
         enabled=(self._controller_zone(self.cache)==1 and
                  sum(row['zone_id']==1 for row in (self.cache or {}).get('controller_zones',[]))==1)
         call=self.reception_call
-        if not enabled or (call and time.monotonic()>=call['expires']):
+        if not enabled or (call and call.get('expires') is not None and time.monotonic()>=call['expires']):
             call=None
         return dict(enabled=enabled,call=dict(call) if call else None)
 
@@ -453,21 +453,25 @@ class ResilientDatabase:
             call=state['call']
             if not state['enabled'] or not call or call['id']!=call_id:
                 raise ValueError('Wywołanie recepcji wygasło lub manipulator nie jest jedynym przypisanym do strefy 1 — Recepcja.')
-            if action not in ('intercom','open','security'):
+            if action not in ('intercom','end','open','security'):
                 raise ValueError('Nieprawidłowa czynność recepcji.')
             if action=='open' and not available(self._snapshot().get('availability',{}),self.config.get('controller_id')):
                 raise ValueError('Manipulator niedostępny według harmonogramu.')
             if action=='open' and any(a['decision']=='pending' for a in self.attempts.values()):
                 raise ValueError('Najpierw zakończ trwającą próbę wejścia.')
-            kind='reception_door_opened' if action=='open' else 'reception_security_called' if action=='security' else 'reception_intercom'
+            kind='reception_door_opened' if action=='open' else 'reception_security_called' if action=='security' else 'reception_intercom_ended' if action=='end' else 'reception_intercom'
             talking=not call['intercom'] if action=='intercom' else False
             self.record_event(kind,{'operator_id':operator,'call_id':call_id,'zone_id':1,
                                    'simulation':action!='intercom','intercom_active':talking},
                               ('security',) if action in ('open','security') else ())
-            if action=='open':
+            if action in ('open','end'):
                 self.reception_call=None
             elif action=='intercom':
                 self.reception_call['intercom']=talking
+                if talking:
+                    # Once answered, the conversation is ended explicitly by
+                    # reception or the caller; it is not killed by the bell timeout.
+                    self.reception_call['expires']=None
             return action
 
     def start_attempt(self, method, revision):

@@ -44,7 +44,21 @@ def serve_discovery(port,token,stop_event,notify):
         if not stop_event.is_set():notify('status','Wykrywanie LAN niedostępne: '+str(exc))
 
 
-def discover(port,token,stop_event,timeout=2,targets=('255.255.255.255','127.0.0.1')):
+def _default_targets():
+    targets={'255.255.255.255','127.0.0.1'}
+    try:
+        addresses={item[4][0] for item in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET)}
+        for address in addresses:
+            parts=address.split('.')
+            if len(parts)==4 and all(part.isdigit() for part in parts):
+                targets.add('.'.join(parts[:3]+['255']))
+    except OSError:
+        pass
+    return tuple(sorted(targets))
+
+
+def discover(port,token,stop_event,timeout=2,targets=None):
+    targets=_default_targets() if targets is None else targets
     nonce=secrets.token_hex(16)
     deadline=time.monotonic()+timeout
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:

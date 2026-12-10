@@ -6,6 +6,7 @@ SERVICE_EVENTS = (
     'camera_online', 'camera_unavailable', 'camera_unverified', 'camera_obscured',
     'camera_checking_image', 'camera_quality_suspected', 'camera_night_mode',
     'camera_scan_obscured', 'service_scan_passed', 'service_scan_failed',
+    'service_repair_succeeded', 'service_repair_failed',
     'database_offline', 'database_offline_restored', 'sd_unavailable',
     'sd_unavailable_restored', 'sd_full', 'sd_full_restored', 'sd_cleaned',
     'offline_storage_90', 'offline_storage_90_restored', 'sd_write_failed',

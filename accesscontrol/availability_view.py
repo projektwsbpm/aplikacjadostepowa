@@ -6,6 +6,13 @@ from .gui_messages import warning
 import copy
 
 
+class NoWheelCalendar(W.QCalendarWidget):
+    """Keep the availability calendar from changing month on mouse-wheel use."""
+
+    def wheelEvent(self,event):
+        event.ignore()
+
+
 class AvailabilityView(W.QWidget):
     def __init__(self,window):
         super().__init__();self.window=window;self.policies={};self.calendar_data={};self.closed=[];self.controllers=[]
@@ -25,7 +32,7 @@ class AvailabilityView(W.QWidget):
         root.addWidget(W.QLabel('Godziny przechodzące przez północ przypisane są do dnia rozpoczęcia. Święta i wyjątki dat blokują cały dzień.'))
         row=W.QHBoxLayout();self.country=W.QComboBox();self.country.addItem('Polska','PL');self.year=W.QSpinBox();self.year.setRange(2000,2100);self.year.setValue(datetime.now().year)
         download=W.QPushButton('Pobierz święta dla roku');download.clicked.connect(self.download);row.addWidget(self.country);row.addWidget(self.year);row.addWidget(download);row.addStretch();root.addLayout(row)
-        self.calendar=W.QCalendarWidget();self.calendar.setGridVisible(True);self.calendar.currentPageChanged.connect(self.paint_calendar);root.addWidget(self.calendar,1)
+        self.calendar=NoWheelCalendar();self.calendar.setGridVisible(True);self.calendar.currentPageChanged.connect(self.paint_calendar);root.addWidget(self.calendar,1)
         self.marked=set();self.summary=W.QLabel('');self.summary.setWordWrap(True);root.addWidget(self.summary)
         bar=W.QHBoxLayout();add=W.QPushButton('Wyłącz / przywróć wybraną datę');add.clicked.connect(self.toggle_date);bar.addWidget(add)
         save=W.QPushButton('Zapisz harmonogram');save.clicked.connect(self.save);bar.addWidget(save)

@@ -220,16 +220,21 @@ class ReceptionView(W.QWidget):
         self.security.clicked.connect(lambda:self.action.emit('security'))
         layout.addLayout(row)
         layout.addWidget(W.QLabel('Głos wymaga połączenia dwóch komputerów LAN. Otwarcie drzwi i powiadomienia ochrony: symulacja.'))
-        self.intercom.clicked.connect(lambda:self.action.emit('intercom'))
+        self._intercom_active=False
+        self.intercom.clicked.connect(self.toggle_intercom)
         self.open_door.clicked.connect(lambda:self.action.emit('open'))
         self.set_call(None,False)
 
+    def toggle_intercom(self):
+        self.action.emit('end' if self._intercom_active else 'intercom')
+
     def set_call(self,call,can_act):
+        self._intercom_active=bool(call and call.get('intercom'))
         self.preview.setVisible(bool(call))
         self.intercom.setEnabled(bool(call and can_act))
         self.open_door.setEnabled(bool(call and can_act))
         self.security.setEnabled(bool(call and can_act))
-        self.intercom.setText('Zakończ rozmowę' if call and call['intercom'] else 'Interkom')
+        self.intercom.setText('Zakończ rozmowę' if self._intercom_active else 'Interkom')
         self.status.setText('Interkom — rozmowa aktywna' if call and call['intercom'] else
                             'Dzwonek: osoba oczekuje przy wejściu do Recepcji' if call else
                             'Oczekiwanie na dzwonek — strefa 1 — Recepcja')

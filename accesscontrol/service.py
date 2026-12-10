@@ -103,21 +103,14 @@ class AccessService:
         return results
 
     def service_camera_error(self,snapshot,settings):
+        """Check camera transport/image health without running face recognition."""
         frame=snapshot['frame']
         if frame is None:
             return 'camera_scan_obscured' if snapshot.get('image_issue') else 'camera_unavailable'
-        count,embedding,boxes=self.engine.extract_details(frame)
-        if count>1:
-            return 'multiple_faces'
-        if count==0:
-            return 'no_usable_face'
-        if embedding is None or not boxes:
-            return 'scan_failed'
-        quality=inspect_frame(frame,boxes[0])['quality_issue']
-        if quality:
-            return quality
-        if self.antispoof.evaluate(frame,boxes[0],settings['antispoof_threshold'])['state']!='live':
-            return 'antispoof_uncertain'
+        if snapshot.get('image_issue') in ('dark','dark_pending'):
+            return 'camera_scan_obscured'
+        if quality_suspicion(frame):
+            return 'camera_quality_suspected'
         return None
 
     def scan(self, progress=None):

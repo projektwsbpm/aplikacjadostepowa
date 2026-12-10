@@ -32,8 +32,10 @@ class IntercomAudio(C.QObject):
         self.output_format=fmt if speaker.isFormatSupported(fmt) else speaker.preferredFormat()
         self.sink=QAudioSink(speaker,self.output_format,self)
         self.source=QAudioSource(microphone,self.input_format,self)
-        self.sink.setBufferSize(self.output_format.bytesForDuration(200000))
-        self.source.setBufferSize(self.input_format.bytesForDuration(40000))
+        # Keep enough buffering for 20 ms packets while avoiding the old
+        # quarter-second feeling before speech reached the other station.
+        self.sink.setBufferSize(self.output_format.bytesForDuration(80000))
+        self.source.setBufferSize(self.input_format.bytesForDuration(20000))
         self.writer=self.sink.start()
         self.reader=self.source.start()
         if self.reader is None or self.writer is None:

@@ -61,5 +61,7 @@ On Ubuntu or macOS with Python 3.12 and the native ODBC/audio dependencies insta
 bash ./build.sh
 ```
 
-The resulting `dist/FaceAccessControl-Ubuntu.zip` or `dist/FaceAccessControl-macOS.zip` contains the application, monitor, models and documentation. Windows continues to use `build.ps1`.
+The resulting `dist/FaceAccessControl-Ubuntu.zip` or `dist/FaceAccessControl-macOS.zip` contains the application, monitor, models and documentation. Windows continues to use `build.ps1` and produces both `FaceAccessControl-Windows.zip` (onefile) and `FaceAccessControl-Windows-Directory.zip` (onedir, recommended when antivirus flags onefile).
+
+For explicit platform checks use `build-ubuntu.sh` or `build-macos.sh`; each refuses to run on the wrong operating system.
 

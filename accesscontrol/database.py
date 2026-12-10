@@ -24,7 +24,7 @@ def escape_odbc(value):
     return '{' + str(value).replace('}', '}}') + '}'
 
 
-def write_sql_diagnostic(config, stage, error):
+def write_sql_diagnostic(config, stage, error=None, status='failure'):
     """Persist safe connection metadata; never write passwords or full DSNs."""
     APP_DIR.mkdir(parents=True, exist_ok=True)
     path=APP_DIR/'sql-connection.log'
@@ -32,7 +32,7 @@ def write_sql_diagnostic(config, stage, error):
     try: drivers=', '.join(pyodbc.drivers()) or '(brak wykrytych sterowników)'
     except Exception: drivers='(nie można odczytać listy sterowników)'
     lines=[
-        datetime.now().astimezone().isoformat(timespec='seconds')+' SQL connection failure',
+        datetime.now().astimezone().isoformat(timespec='seconds')+' SQL connection '+status,
         'stage='+str(stage),
         'server='+str(cfg.get('server','')),
         'database='+str(cfg.get('database','')),
@@ -41,8 +41,8 @@ def write_sql_diagnostic(config, stage, error):
         'trust_certificate='+str(bool(cfg.get('trust_certificate',False))),
         'username='+str(cfg.get('username','')),
         'installed_drivers='+drivers,
-        'exception_type='+type(error).__name__,
-        'exception='+str(error),
+        'exception_type='+ (type(error).__name__ if error is not None else ''),
+        'exception='+ (str(error) if error is not None else ''),
         '',
     ]
     with path.open('a',encoding='utf-8',buffering=1) as trace: trace.write('\n'.join(lines))
@@ -73,14 +73,17 @@ class Database:
             parts['Trusted_Connection'] = 'yes'
         else:
             parts.update(UID=cfg['username'], PWD=self.password)
+        stage='master' if master else 'database'
+        write_sql_diagnostic(cfg,stage,status='started')
         try:
             connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
                                         timeout=5, autocommit=autocommit)
         except Exception as exc:
-            path=write_sql_diagnostic(cfg,'master' if master else 'database',exc)
+            path=write_sql_diagnostic(cfg,stage,exc)
             reason=sql_failure_reason(exc)
             raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
         connection.timeout = 10
+        write_sql_diagnostic(cfg,stage,status='connected')
         return connection
 
     @contextmanager

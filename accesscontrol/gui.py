@@ -241,7 +241,7 @@ class MainWindow(W.QMainWindow):
 
     @C.Slot(str)
     def show_sql_stage(self,message):
-        self.log(message,'technical',persist=False)
+        self.log(message,'technical')
 
     def begin_boot(self):
         self.log('BOOT: rozpoczęcie autotestu systemu (minimum 10 sekund).','info')

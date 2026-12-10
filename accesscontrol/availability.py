@@ -134,7 +134,12 @@ def download_polish_holidays_named(year):
     dates=[item['date'] for item in values]
     if f'{year}-01-01' not in dates: raise ValueError('Niepełny kalendarz świąt publicznych.')
     # Poland's national public holiday on 24 December applies from 2025.
-    if year>=2025: values.append({'date':f'{year}-12-24','name':'Wigilia Bożego Narodzenia'})
+    if year>=2025 and f'{year}-12-24' not in dates:
+        values.append({'date':f'{year}-12-24','name':'Wigilia Bożego Narodzenia'})
+    # Some endpoint versions already include Christmas Eve. Keep one entry
+    # per date and return the list in calendar order.
+    unique={item['date']:item for item in values}
+    values=[unique[item] for item in sorted(unique)]
     validate_policy({'calendar':{str(year):[item['date'] for item in values]}})
     return values
 

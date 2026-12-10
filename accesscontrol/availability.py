@@ -97,12 +97,11 @@ def available(policies, controller, now=None):
             if dates is None or current.isoformat() in dates: return False
         if override and override['mode']=='custom':
             return start<=minute<end
-        if not schedule.get('enabled'): return False
         start,end=minutes(schedule['start']),minutes(schedule['end'],True)
         if start<end:
-            return start<=minute<end
+            return bool(schedule.get('enabled')) and start<=minute<end
         # Overnight window is attributed to the day it began.
-        if minute>=start: return True
+        if minute>=start: return bool(schedule.get('enabled'))
         previous=current-timedelta(days=1)
         if minute>=end or not p['weekly'][str(previous.weekday())].get('enabled') or previous.isoformat() in p['closed']: return False
         if p['holidays']:

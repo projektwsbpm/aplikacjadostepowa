@@ -8,7 +8,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 import pyodbc
-from .config import APP_DIR, effective_settings
+from .config import APP_DIR, effective_settings, local_ipv4
 from .power import power_event_details, POWER_EVENTS
 from .pin_guard import PinGuard, PinGuardStore
 from .demo_roles import SECURITY_ALERTS
@@ -242,7 +242,7 @@ class ResilientDatabase:
             try:
                 self.refresh_source(force=True)
                 if self.online:
-                    self.sql.heartbeat(self.config['controller_id'],self.config.get('controller_name','Manipulator'),bool(self.config.get('simulate_controller_offline')))
+                    self.sql.heartbeat(self.config['controller_id'],self.config.get('controller_name','Manipulator'),bool(self.config.get('simulate_controller_offline')),local_ipv4())
             except Exception as exc:
                 if self._connection_error(exc): self._down()
                 elif isinstance(exc,OSError):
@@ -251,6 +251,12 @@ class ResilientDatabase:
                     self._state('sd_unavailable',True)
                 else: raise
             return self.online
+
+    def reception_controller_ip(self):
+        with self.lock:
+            if not self.online:
+                return None
+            return self.sql.reception_controller_ip()
 
     def _snapshot(self):
         if self.cache is None: self.refresh_source(force=True)

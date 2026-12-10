@@ -93,10 +93,7 @@ class IntercomLink:
                     else:
                         host=self.host
                         if not host or host.lower()=='auto':
-                            from .intercom_discovery import discover
-                            self.notify('status','Automatyczne wyszukiwanie manipulatora…')
-                            host=discover(self.port,self.token,self.stop_event)
-                            self.notify('status','Znaleziono manipulator: '+host)
+                            raise ConnectionError('Brak adresu IP manipulatora z monitoringu SQL.')
                         sock=socket.create_connection((host,self.port),timeout=2)
                     self.socket=sock
                     if self.stop_event.is_set():break

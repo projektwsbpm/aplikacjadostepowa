@@ -1,6 +1,7 @@
 """Live PCM audio through the default Windows microphone and speaker devices."""
 import numpy as np
 from .echo_guard import EchoGuard
+from .audio_codec import NotchFilter,VoiceCodec
 from PySide6 import QtCore as C
 from PySide6.QtMultimedia import QAudioFormat,QAudioSource,QAudioSink,QMediaDevices
 
@@ -13,6 +14,8 @@ class IntercomAudio(C.QObject):
         self.pending=bytearray()
         self.input_format=self.output_format=None
         self.echo_guard=EchoGuard()
+        self.codec=VoiceCodec()
+        self.notch=NotchFilter()
 
     @property
     def active(self):
@@ -50,11 +53,12 @@ class IntercomAudio(C.QObject):
         while len(self.pending)>=size:
             data=bytes(self.pending[:size])
             del self.pending[:size]
-            self.send(self.echo_guard.capture(to_wire(data,self.input_format)))
+            pcm=to_wire(data,self.input_format,self.notch)
+            self.send(self.codec.encode(self.echo_guard.capture(pcm)))
 
     def receive(self,data):
         if self.writer is not None and len(data)%2==0:
-            output=from_wire(data,self.output_format)
+            output=from_wire(self.codec.decode(data),self.output_format)
             queued=max(0,self.sink.bufferSize()-self.sink.bytesFree())
             delay=queued/max(1,self.output_format.bytesForDuration(1000000))
             written=self.writer.write(output)
@@ -83,12 +87,14 @@ def resample(samples,count):
     return np.interp(np.arange(count)*len(samples)/count,np.arange(len(samples)),samples)
 
 
-def to_wire(data,fmt):
+def to_wire(data,fmt,notch=None):
     dtype,scale=sample_type(fmt)
     samples=np.frombuffer(data,dtype=dtype).astype(np.float32)
     if dtype=='u1':samples-=128
     samples=(samples/scale).reshape(-1,fmt.channelCount()).mean(axis=1)
     mono=resample(samples,round(len(samples)*48000/fmt.sampleRate()))
+    if notch is not None:
+        mono=notch.process(mono)
     return (np.clip(mono,-1,32767/32768)*32768).astype('<i2').tobytes()
 
 

@@ -75,7 +75,7 @@ def boot_system(config, password, report):
                     # first real access attempt. Boot reports only the simple
                     # result, never enrollment diagnostics.
                     probe=service.enrollment_sample(camera.device['id'])
-                    status='OK' if probe.get('count')==1 and probe.get('embedding') is not None else 'Nie wykryto'
+                    status='OK' if probe.get('frame') is not None else 'Nie wykryto'
                 except Exception:
                     status='Nie wykryto'
                 report(f"BOOT: kamera {camera.device['name']}: {status}",

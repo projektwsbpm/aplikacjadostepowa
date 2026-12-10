@@ -6,7 +6,7 @@
 - Prevent the availability calendar from changing month when the mouse wheel is used over it.
 - Lower the YuNet face-box detection gate for both enrollment and access on soft laptop-camera images; recognition score and anti-spoofing thresholds remain unchanged.
 - INT-01: allow reception to end an intercom call without opening the door.
-- INT-02: probe local IPv4 broadcast addresses during automatic LAN discovery.
+- INT-02: controller heartbeat zapisuje własny adres IPv4 w SQL; recepcja pobiera adres manipulatora przypisanego do strefy 1.
 - INT-03: publish the updated intercom state immediately after connection actions.
 - INT-04: keep the existing echo guard and reduce avoidable audio start buffering.
 - INT-05: show the role-specific connection message on the controller.

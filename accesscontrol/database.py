@@ -868,16 +868,25 @@ class Database:
                         aid,obs['camera_id'],obs.get('user_id'),obs.get('cosine'),obs.get('face_count',0),obs['result'])
             return outcome,reason
 
-    def heartbeat(self, controller_id, name, simulated=False):
+    def heartbeat(self, controller_id, name, simulated=False, ip_address=None):
         with self.transaction() as cur:
             self.lock(cur,'FaceAccessControl.Heartbeat')
-            cur.execute("UPDATE dbo.controller_heartbeats SET name=?,last_seen_at=SYSUTCDATETIME(),simulated_offline=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_heartbeats(controller_id,name,last_seen_at,simulated_offline) VALUES (?,?,SYSUTCDATETIME(),?)",
-                        name,simulated,controller_id,controller_id,name,simulated)
+            cur.execute("UPDATE dbo.controller_heartbeats SET name=?,last_seen_at=SYSUTCDATETIME(),simulated_offline=?,ip_address=? WHERE controller_id=?; IF @@ROWCOUNT=0 INSERT dbo.controller_heartbeats(controller_id,name,last_seen_at,simulated_offline,ip_address) VALUES (?,?,SYSUTCDATETIME(),?,?)",
+                        name,simulated,ip_address,controller_id,controller_id,name,simulated,ip_address)
+
+    def reception_controller_ip(self):
+        with self.transaction() as cur:
+            row=cur.execute('''SELECT TOP(1) h.ip_address
+                FROM dbo.controller_heartbeats h
+                JOIN dbo.controller_zones z ON z.controller_id=h.controller_id
+                WHERE z.zone_id=1 AND h.ip_address IS NOT NULL AND LTRIM(RTRIM(h.ip_address))<>''
+                ORDER BY h.last_seen_at DESC''').fetchone()
+            return row[0] if row else None
 
     def check_controller_heartbeats(self):
         with self.transaction() as cur:
             self.lock(cur,'FaceAccessControl.Heartbeat')
-            result=rows(cur.execute("SELECT controller_id,name,last_seen_at,simulated_offline,alert_active,CASE WHEN simulated_offline=1 OR last_seen_at<DATEADD(hour,-24,SYSUTCDATETIME()) THEN 1 ELSE 0 END AS offline FROM dbo.controller_heartbeats"))
+            result=rows(cur.execute("SELECT controller_id,name,ip_address,last_seen_at,simulated_offline,alert_active,CASE WHEN simulated_offline=1 OR last_seen_at<DATEADD(hour,-24,SYSUTCDATETIME()) THEN 1 ELSE 0 END AS offline FROM dbo.controller_heartbeats"))
             for row in result:
                 offline=bool(row['offline'])
                 if offline!=bool(row['alert_active']):

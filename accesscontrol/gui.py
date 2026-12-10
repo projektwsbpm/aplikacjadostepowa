@@ -1035,8 +1035,10 @@ class MainWindow(W.QMainWindow):
 
     def exit_service_console(self):
         active=self.service_console_active
+        cancelled=self.service_pin_prompt and not active
         self.service_console_active=False;self.service_pin_prompt=False;self.pin_input.clear();self.pin_panel.hide();self.service_navigation.hide()
         if active:self.service_audit('service_console_exited')
+        elif cancelled:self.service_audit('service_pin_cancelled')
         self.reset_controller();self.apply_permissions()
 
     def focus_pending_pin(self):
@@ -1083,6 +1085,14 @@ class MainWindow(W.QMainWindow):
         mode=self.lan_mode.currentData()
         token=self.lan_token.text().strip()
         host=self.lan_host.text().strip()
+        if mode=='reception' and not host and isinstance(self.db,ResilientDatabase):
+            try:
+                host=self.db.reception_controller_ip() or ''
+            except Exception as exc:
+                warning(self,'Interkom LAN','Nie można pobrać adresu IP manipulatora z monitoringu SQL: '+str(exc));return
+            if not host:
+                warning(self,'Interkom LAN','Monitoring SQL nie ma jeszcze adresu IP manipulatora przypisanego do Recepcji. Poczekaj na heartbeat albo wpisz IP ręcznie.');return
+            self.lan_host.setText(host)
         if mode!='off' and len(token)<8:
             warning(self,'Interkom LAN','Podaj ten sam kod parowania na obu komputerach (minimum 8 znaków). IP może pozostać puste.')
             return

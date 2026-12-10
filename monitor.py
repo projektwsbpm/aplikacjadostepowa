@@ -86,10 +86,10 @@ class MonitorWindow(W.QWidget):
             self.last_error=error;return
         if self.last_error: self.write('Przywrócono połączenie monitora z SQL.')
         self.last_error=None
-        self.table.setColumnCount(4);self.table.setHorizontalHeaderLabels(['Manipulator','Ostatni sygnał (UTC)','Stan','Symulacja >24 h'])
+        self.table.setColumnCount(5);self.table.setHorizontalHeaderLabels(['Manipulator','IP','Ostatni sygnał (UTC)','Stan','Symulacja >24 h'])
         self.table.setRowCount(len(rows))
         for index,row in enumerate(rows):
-            values=[row['name'],str(row['last_seen_at']),'OFFLINE >24 h' if row['offline'] else 'Online / kontakt w ostatnich 24 h','Tak' if row['simulated_offline'] else 'Nie']
+            values=[row['name'],str(row.get('ip_address') or 'brak'),str(row['last_seen_at']),'OFFLINE >24 h' if row['offline'] else 'Online / kontakt w ostatnich 24 h','Tak' if row['simulated_offline'] else 'Nie']
             for col,value in enumerate(values): self.table.setItem(index,col,W.QTableWidgetItem(value))
             if row.get('transition'):
                 self.write(row['name']+(': brak kontaktu ponad 24 h' if row['offline'] else ': przywrócono kontakt')+' — powiadomiono klienta i serwis (symulacja).')

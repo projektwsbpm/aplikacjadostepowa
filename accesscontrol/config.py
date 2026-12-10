@@ -2,9 +2,33 @@
 import json
 import os
 import sys
+import socket
 from pathlib import Path
 
 APP_DIR = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "FaceAccessControl"
+
+
+def local_ipv4():
+    """Return the LAN address used by this machine for outbound traffic."""
+    sock=None
+    try:
+        sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        sock.connect(('10.255.255.255',1))
+        address=sock.getsockname()[0]
+        if address and not address.startswith('127.'):
+            return address
+    except OSError:
+        pass
+    finally:
+        if sock: sock.close()
+    try:
+        for item in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET):
+            address=item[4][0]
+            if not address.startswith('127.'):
+                return address
+    except OSError:
+        pass
+    return None
 DEFAULT_DOORBELL_SOUND = "sounds/doorbell.wav"
 NEUTRAL_TEMPLATE_LIMIT = 3
 SMILE_TEMPLATE_LIMIT = 2

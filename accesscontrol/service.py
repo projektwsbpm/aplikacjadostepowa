@@ -7,6 +7,7 @@ from .cameras import Camera, FaceEngine, quality_suspicion
 from .rules import Decision, decide_face
 from .night_mode import ScanImageCheck
 from .presentation import PresentationCheck, inspect_frame
+from .enrollment_scan import analyze_enrollment_frame
 
 
 class AccessService:
@@ -163,6 +164,8 @@ class AccessService:
             pad_rejected=False
             pad_seen=False
             pad_uncertain=False
+            smile_challenge=False
+            smile_seen=False
             verified=False
             while time.monotonic()<deadline and not self.cancel.is_set():
                 snapshots=self.snapshots(settings)
@@ -185,11 +188,25 @@ class AccessService:
                             obs['antispoof']=self.antispoof.evaluate(frame,obs['box'],settings.get('antispoof_threshold',0.8))
                             pad_rejected |= obs['antispoof']['state']=='spoof'
                             pad_uncertain |= obs['antispoof']['state'] not in ('live','spoof')
-                            if obs['antispoof']['state']!='live':
+                            if obs['antispoof']['state'] not in ('live','spoof') and progress and not smile_challenge:
+                                smile_challenge=True
+                                deadline=max(deadline,time.monotonic()+3.0)
+                                if progress: progress(('smile_challenge',{'camera':snapshot['device'].get('name','')},()))
+                            if smile_challenge:
+                                _,smile_width=analyze_enrollment_frame(frame,obs['box'])
+                                if smile_width:
+                                    smile_seen=True
+                                    obs['smile_challenge']=True
+                            # A confirmed physical border is a presentation
+                            # attack signal even when PAD incorrectly says live.
+                            border_rejected |= inspection.get('border_confirmed',False)
+                            if obs['antispoof']['state']=='spoof':
                                 if pad_stop_at is None:
                                     pad_stop_at=time.monotonic()+0.5
-                                border_rejected |= inspection.get('border_confirmed',False)
-                        obs['pad_verified']=gate.update(obs,stamp)
+                        gate_obs=obs
+                        if smile_seen and obs.get('antispoof',{}).get('state') not in ('live','spoof'):
+                            gate_obs=dict(obs,antispoof=dict(obs['antispoof'],state='live'))
+                        obs['pad_verified']=gate.update(gate_obs,stamp)
                         observations.append(obs)
                         seen[cid]=obs
                     elif frame is not None and cid in seen:
@@ -199,9 +216,9 @@ class AccessService:
                         presentation.samples.pop(cid,None)
                 faces=[o for o in observations if o['result']=='face']
                 quality_block=any(o['result'] in ('face_too_close','face_blurred') for o in observations)
-                verified=bool(faces) and not quality_block and all(o['pad_verified'] for o in faces)
+                verified=bool(faces) and not quality_block and all(o['pad_verified'] for o in faces) and (not pad_uncertain or smile_seen)
                 pad_finished=pad_stop_at is not None and time.monotonic()>=pad_stop_at
-                if pad_finished or border_rejected or any(o['result']=='multiple_faces' for o in observations) or (verified and not pad_rejected and not pad_uncertain):
+                if pad_finished or border_rejected or any(o['result']=='multiple_faces' for o in observations) or (verified and not pad_rejected and (not pad_uncertain or smile_seen)):
                     break
                 if (snapshots and all(s['frame'] is None for s in snapshots)
                         and image_check.confirmed
@@ -223,8 +240,8 @@ class AccessService:
                     decision=Decision('retry','face_too_close')
                 elif any(o['result']=='face_blurred' for o in observations):
                     decision=Decision('retry','face_blurred')
-                elif pad_uncertain or (not verified and pad_seen):
-                    decision=Decision('retry','antispoof_uncertain')
+                elif pad_uncertain and not smile_seen:
+                    decision=Decision('retry','smile_required' if smile_challenge else 'antispoof_uncertain')
                 else:
                     decision=decide_face(observations if verified else [],settings)
                 if decision.reason=='no_usable_face':
@@ -237,7 +254,7 @@ class AccessService:
                         decision=Decision('retry',reason)
             outcome,reason=self.db.finish_attempt(aid,decision,observations or list(seen.values()))
             if outcome=='pending':
-                self.pending=dict(aid=aid,settings=settings,method='face_pin',pad_verified=verified and not pad_uncertain and not pad_rejected,expires=time.monotonic()+settings['pin_timeout_seconds'])
+                self.pending=dict(aid=aid,settings=settings,method='face_pin',pad_verified=verified and (not pad_uncertain or smile_seen) and not pad_rejected,expires=time.monotonic()+settings['pin_timeout_seconds'])
             return dict(outcome=outcome,reason=reason)
         except Exception:
             try:

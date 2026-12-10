@@ -9,7 +9,10 @@ def inspect_frame(frame, box):
     if not np.isfinite(box).all() or w <= 0 or h <= 0:
         return {'quality_issue': 'face_blurred', 'border_box': None}
     # This is a framing heuristic, not a distance measurement.
-    close = w / width >= 0.8 or h / height >= 0.9
+    # Keep a visible safety margin around the face. A close crop can hide the
+    # edge of a printed photo or screen, so it must never be treated as a
+    # normal recognition frame.
+    close = w / width >= 0.65 or h / height >= 0.8
     clipped = x <= 1 or y <= 1 or x+w >= width-1 or y+h >= height-1
     crop = frame[max(0,int(y)):min(height,int(y+h)), max(0,int(x)):min(width,int(x+w))]
     sharpness = 0.0

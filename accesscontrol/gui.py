@@ -1769,6 +1769,10 @@ class MainWindow(W.QMainWindow):
     @C.Slot(object)
     def show_scan_event(self,event):
         kind,details,recipients=event
+        if kind=='smile_challenge':
+            self.display('Uśmiechnij się :)','#facc15')
+            self.log('Dodatkowe sprawdzenie antyspoofingu: Uśmiechnij się :)','info')
+            return
         message=label(kind)+': '+details['camera']
         if recipients:
             message+='; powiadomienia (symulacja): '+', '.join(label(r) for r in recipients)

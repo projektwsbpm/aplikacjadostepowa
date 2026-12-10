@@ -33,7 +33,7 @@ def test_border_encloses_face_and_requires_distinct_continuous_frames():
 
 
 @pytest.mark.parametrize('pad,border,expected',[
-    ('live',True,('granted','face_match')),
+    ('live',True,('denied','presentation_border_suspected')),
     ('uncertain',True,('denied','presentation_border_suspected')),
     ('spoof',True,('denied','presentation_border_suspected')),
     ('spoof',False,('denied','spoof_suspected')),

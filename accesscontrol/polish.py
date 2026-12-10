@@ -81,6 +81,7 @@ LABELS = {
     'antispoof_checked':'Weryfikacja antyspoofingowa',
     'spoof_suspected':'Podejrzenie zdjęcia lub ekranu — odmowa wejścia',
     'antispoof_uncertain':'Nie udało się zweryfikować twarzy. Spróbuj ponownie',
+    'smile_required':'Nie potwierdzono uśmiechu podczas dodatkowego sprawdzenia',
     'live':'Zaakceptowana','spoof':'Podejrzenie zdjęcia lub ekranu','uncertain':'Wynik niejednoznaczny',
     'state':'Wynik','live_score':'Wynik klasy żywej twarzy','attack_score':'Wynik klasy ataku',
     'model_results':'Wyniki modeli','sha256':'Suma kontrolna','threshold':'Próg','samples':'Liczba kolejnych klatek',

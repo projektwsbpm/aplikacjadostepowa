@@ -67,6 +67,16 @@ def boot_system(config, password, report):
         target.antispoof.evaluate(sample,(40,40,60,60),0.8)
         models_ok=True
         report('Modele wczytane i rozgrzane.','success')
+        if service and service.cameras:
+            report('BOOT: próbna analiza obrazu z kamer (bez decyzji dostępowej)…','technical')
+            for camera in service.cameras:
+                try:
+                    result=service.enrollment_sample(camera.device['id'])
+                    report('BOOT: próbna analiza zakończona — '+result['diagnostic'],'info')
+                except Exception as exc:
+                    report('BOOT: próbna analiza nie powiodła się dla '+camera.device['name']+': '+str(exc),'warning')
+        elif service:
+            report('BOOT: próbna analiza pominięta — brak uruchomionych kamer.','warning')
     except Exception as exc:
         report('Modele niedostępne: '+str(exc),'error')
     return dict(db=db if service else None,service=service,devices=devices,models_ok=models_ok)

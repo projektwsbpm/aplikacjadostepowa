@@ -173,10 +173,18 @@ class FaceEngine:
         count,embedding,_=self.extract_details(frame)
         return count,embedding
 
-    def extract_details(self, frame):
+    def extract_details(self, frame, *, enrollment=False):
         with self.lock:
             self.detector.setInputSize((frame.shape[1],frame.shape[0]))
-            _,faces=self.detector.detect(frame)
+            # Enrollment favors finding a usable face. Template quality is still
+            # measured from the original frame and poor samples are discarded.
+            if enrollment:
+                self.detector.setScoreThreshold(0.72)
+            try:
+                _,faces=self.detector.detect(frame)
+            finally:
+                if enrollment:
+                    self.detector.setScoreThreshold(0.9)
             count=0 if faces is None else len(faces)
             boxes=[] if faces is None else [tuple(int(v) for v in face[:4]) for face in faces]
             if count!=1:

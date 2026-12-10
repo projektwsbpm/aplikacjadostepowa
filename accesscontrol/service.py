@@ -300,7 +300,7 @@ class AccessService:
                 reason='Brak aktualnego obrazu. Sprawdź kamerę, USB i dostęp do kamery w Windows.'
             resolution='brak'
         else:
-            count,embedding,boxes=self.engine.extract_details(frame)
+            count,embedding,boxes=self.engine.extract_details(frame,enrollment=True)
             resolution=f'{frame.shape[1]} × {frame.shape[0]}'
             import cv2
             grey=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)

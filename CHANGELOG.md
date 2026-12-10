@@ -1,3 +1,8 @@
+## 1.4.31
+
+- Use a more permissive YuNet threshold during face enrollment, while continuing to assess and save template quality from the original camera frame.
+- After model warm-up, run a non-access diagnostic scan on each configured camera and log the result without creating an access attempt.
+
 ## 1.4.23
 
 - Add default-on half-duplex echo suppression: mute outbound microphone audio during audible incoming playback and its buffer/tail interval.

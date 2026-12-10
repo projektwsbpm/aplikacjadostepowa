@@ -1,12 +1,19 @@
 name: Validate and build Windows
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag wydania, np. v1.4.51'
+        required: true
+        default: 'v1.4.51'
+        type: string
+      prerelease:
+        description: 'Oznacz jako pre-release'
+        required: true
+        default: false
+        type: boolean
 permissions:
-  contents: read
+  contents: write
 jobs:
   sql-and-rules:
     runs-on: ubuntu-24.04
@@ -54,3 +61,71 @@ jobs:
           name: FaceAccessControl-Windows
           path: dist/FaceAccessControl-Windows.zip
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceAccessControl-Windows-Directory
+          path: dist/FaceAccessControl-Windows-Directory.zip
+          retention-days: 14
+  unix:
+    needs: sql-and-rules
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: Ubuntu
+          - os: macos-14
+            name: macOS
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install native audio, Qt and ODBC dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libegl1 libopengl0 libpulse0 unixodbc-dev zip
+      - name: Install native dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install unixodbc
+      - name: Build standalone package
+        run: bash ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceAccessControl-${{ matrix.name }}
+          path: dist/FaceAccessControl-${{ matrix.name }}.zip
+          retention-days: 14
+  release:
+    needs: [windows, unix]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Windows onefile package
+        uses: actions/download-artifact@v4
+        with:
+          name: FaceAccessControl-Windows
+          path: release
+      - name: Download Windows onedir package
+        uses: actions/download-artifact@v4
+        with:
+          name: FaceAccessControl-Windows-Directory
+          path: release
+      - name: Download Ubuntu package
+        uses: actions/download-artifact@v4
+        with:
+          name: FaceAccessControl-Ubuntu
+          path: release
+      - name: Download macOS package
+        uses: actions/download-artifact@v4
+        with:
+          name: FaceAccessControl-macOS
+          path: release
+      - name: Publish manual GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" release/*.zip --target "$GITHUB_SHA" --generate-notes --title "Face Access Control $RELEASE_TAG" "${flags[@]}"

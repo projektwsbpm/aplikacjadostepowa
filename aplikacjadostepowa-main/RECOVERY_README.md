@@ -1,0 +1,26 @@
+# Face Access Control — 1.4.30 (kandydat do wydania)
+
+Paczka kumulacyjna: zawiera pełne pliki zmienione i nowe od wersji 1.4.27, łącznie z poprzednią paczką odzyskową. Nie jest pełną kopią repozytorium ani gotowym EXE. Repozytorium nie zostało zmienione.
+
+## Instalacja
+1. Zrób kopię repozytorium i bazy SQL. Nałóż katalogi accesscontrol/, tests/, sql/ i plik calibration.py na repozytorium 1.4.27, zachowując ścieżki. Pliki RECOVERY_* są dokumentacją paczki; nie są wymagane w aplikacji.
+2. Uruchom istniejący workflow Validate and build Windows. SQL/009_availability.sql jest dołączony do inicjalizacji i aktualizacji schematu. Nie usuwa dotychczasowych danych. Konto używane do aktualizacji musi mieć uprawnienia do tworzenia tabel.
+3. Przed prezentacją wykonaj testy akceptacyjne na rzeczywistych kamerach i dwóch stanowiskach. Aktualizuj wszystkie manipulatory; wcześniejsze wersje nie egzekwują nowego harmonogramu.
+
+## Zmiany
+1. Serwis: lokalna konfiguracja PIN-u (8 cyfr, odrzucane słabe PIN-y, Argon2), dostępności trybu, widoczności dzwonka i rozszerzonych alertów ochrony. Przytrzymanie spacji przez 5 s na manipulatorze wyświetla stan zielony / żółty / czerwony i klawiaturę PIN. Krótkie naciśnięcie uruchamia skan. Po autoryzacji klawisze 4/6 przeglądają usterki, 0 kończy tryb. Próba włączenia wyłączonego serwisu jest rejestrowana z symulowanym alertem, bez widocznego okna. Licznik PIN-u serwisowego jest niezależny od PIN-u dostępu (3/60/60). Rozszerzony alert zawiera JPEG z dostępnej kamery; jeśli brak klatki, zostaje wpis o niedostępności zdjęcia. Brak SQL i SD może uniemożliwić trwałe zapisanie alertu. Powiadomienia pozostają symulacją, nie są wysyłane e-mailem/SMS. Zdjęcia stanowią dane osobowe: przed rzeczywistym wdrożeniem określić retencję, uprawnienia i podstawę prawną.
+2. Symbole kamer nad przyciskiem skanowania.
+3. Demo: przycisk w konfiguracji bez aktywnego magazynu produkcyjnego lub argument --demo. Rejestracja twarzy, PIN-y, role, strefy, logi, dostępność oraz symulacje SQL i SD działają w RAM. Nie łączy się z rzeczywistą bazą, nie zapisuje danych demo na produkcyjnej SD, nie używa rzeczywistego interkomu LAN. Korzysta z prawdziwego silnika rozpoznawania i wymaga modeli/kamer. Dane nie są przenoszone do produkcji; zamknięcie i ponowne uruchomienie kończy demo. Nie oznacza to gwarancji bezpiecznego wymazania pamięci systemu lub pliku wymiany.
+4. Dostępność: nowa zakładka dla uprawnienia settings.manage, dni tygodnia, godziny (także przez północ), święta ustawowe Polski i wyłączenia konkretnych dat. Reguła indywidualna ma pierwszeństwo; zapis dla wszystkich zastępuje indywidualne reguły i obejmuje przyszłe manipulatory. Kalendarz pobierany na żądanie z Nager.Date v4 (https://github.com/nager/Nager.Date/blob/main/doc/examples/rest-api.md); uwzględniono Wigilię od 2025 r. Brak pobranego roku przy włączonych świętach blokuje wejście. Poza harmonogramem blokowane jest rozpoznawanie, PIN i otwarcie drzwi z recepcji. Dzwonek, diagnostyka i tryb serwisowy pozostają dostępne. SQL jest źródłem prawdy; offline działa ostatni zapisany snapshot, a nie zmiany wprowadzone po utracie łączności. Godziny według lokalnego zegara. Wymaga synchronizacji czasu na wszystkich stanowiskach. Aktualizację reguł i pobranie kalendarza wykonuje administrator online.
+5. Podglądy odbijane poziomo (serwis, rejestracja, kalibrator, LAN). Nie zmieniono klatek używanych do rozpoznawania.
+6. Zakładki zależne od uprawnień, wbudowana Recepcja bez Zarządzania; dla wbudowanej roli Administrator nie są wyświetlane Ochrona i Recepcja. Uprawnienia backendu Administratora pozostają zachowane; role własne nie są zmieniane automatycznie.
+7. Odczyt rzeczywistego poziomu baterii, progi monitoringu i krytyczny (50/20), symulacja kolejnych progów na baterii i powiadomienia do klienta/serwisu. Kolejka ponawia zapis.
+8. Trwały wspólny licznik błędów PIN-only i twarz + PIN na manipulator (3/60/60), poprawny PIN nie zeruje wcześniejszych błędów. Blokada nie dotyczy bezpośredniej biometrii. Trwały szyfrowany stan lokalny niezależny od symulacji SD. Jedna instancja aplikacji na manipulator; brak współdzielonego licznika między różnymi instalacjami z tym samym identyfikatorem. W starszych ustawieniach bez pin_block_seconds okno 300 s jest traktowane jako wcześniejsza wartość domyślna i migrowane do 60 s.
+
+## Weryfikacja i ograniczenia
+- 21 testów lokalnych zaliczonych: reguły dostępności, święta (odpowiedź HTTP zastąpiona fixture), PIN, serwis, poziom baterii, RAM, decyzje wejścia, synchronizacja symulowanych magazynów. Do testów w środowisku bez pyodbc użyto stubu odrzucającego rzeczywiste połączenia i niezmienionych modułów bazowych. Jeden test kolejki GUI pominięty.
+- Składnia plików Python sprawdzona. Dodatkowe testy GUI i zaktualizowany test klawiatury przekazano do istniejącego CI, nie wykonano ich lokalnie.
+- Nie zweryfikowano rzeczywistego połączenia SQL, migracji na SQL Server, GUI Qt, pobierania na żywo z Nager.Date, fizycznych kamer, dźwięku, ani buildu Windows. Wynik nie stanowi potwierdzenia gotowości do wdrożenia.
+- Manifest: źródłowe Git blob SHA-1 (dla zastępowanych plików) i SHA-256 paczki plik po pliku. Zmodyfikowano tylko pliki z paczki; zachowaj resztę repozytorium.
+
+Sugerowany commit: `Release 1.4.30 candidate: service console, RAM demo, availability and role tabs`

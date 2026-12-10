@@ -1,0 +1,94 @@
+{
+  "calibration.py": {
+    "original_git_blob_sha1": "dc496163948b2d18ba929fc3b3538a1129d5f4a3",
+    "replacement_sha256": "ee32956c3e61f27e0fa1bc7b514ce11158c854d0f4b4e3e5d629fd3c59277ba0"
+  },
+  "accesscontrol/config.py": {
+    "original_git_blob_sha1": "27b1e6d2e6d4f1cdc14b43b7b7bf175a5316f71c",
+    "replacement_sha256": "9857b1bf4224a4a293183cbc9e48f6a422651fde99f13b3bfa90bb14a31501a4"
+  },
+  "accesscontrol/pin_guard.py": {
+    "replacement_sha256": "8648363de374992c5c90934f9d243e890225246843e65c2b396b150c61d5784a"
+  },
+  "accesscontrol/database.py": {
+    "original_git_blob_sha1": "82028ee158d112554c994e9a61d4109d13e0caca",
+    "replacement_sha256": "b6dad895935e29c2f043473a2973e6a261fb6c0dec8d5ae0413b3999b7deacab"
+  },
+  "accesscontrol/demo_roles.py": {
+    "original_git_blob_sha1": "8f963bb6dfd94a45effed71e4d4ce383069e9214",
+    "replacement_sha256": "48b0fe6e9129d9ba2aa02da87ebafefa79d5b252287fad9344659048eb87bb68"
+  },
+  "accesscontrol/reception_lan.py": {
+    "original_git_blob_sha1": "e4053c6c68d4aa4bdae8869794fea01eddf1d2bc",
+    "replacement_sha256": "93214f5ad6505ebd850e89264c51081cc6cc034a1640940e5e7ecad26004274a"
+  },
+  "accesscontrol/role_views.py": {
+    "original_git_blob_sha1": "67125b85541056bec650d86a6f0e011f47879dd1",
+    "replacement_sha256": "24254d09f2290b78f5e8a3a6c7f88878a749fa436485ec6d6d538f8ba25a5e02"
+  },
+  "accesscontrol/gui.py": {
+    "original_git_blob_sha1": "d597d0bdd6294a286c69a4f0b7e8e179e50189b3",
+    "replacement_sha256": "a13771c350873c2a4aef1894f041979b0833c579183d65f1545c04158170836a"
+  },
+  "accesscontrol/rules.py": {
+    "original_git_blob_sha1": "32901c29480426fd02852acd69a9b2d57444adaf",
+    "replacement_sha256": "f2bf77ea45258e59be60a9ad1082d982710c41bdbe5715e09b587aad0ba29245"
+  },
+  "accesscontrol/power.py": {
+    "original_git_blob_sha1": "ee913d550abef738f6989f9ba7e46ac271b1514c",
+    "replacement_sha256": "2028d22e09c763e9425bf7de9fa9da5c43c336a4ace489b0c6a8bfd4ffaea67a"
+  },
+  "accesscontrol/polish.py": {
+    "original_git_blob_sha1": "4a8efce9520e612c16149b63f9fad0ffc274bf07",
+    "replacement_sha256": "19d9c687c957201954c95784e341a188782ebc3b00b1a36cc5ca81aa56258c9a"
+  },
+  "accesscontrol/resilient.py": {
+    "original_git_blob_sha1": "f8b0f3422606196295f6e0840d2657c69ecb841b",
+    "replacement_sha256": "91bfee1e0e9458b4e6dc85b92ffc7a14923a58c1c583eb8dcc22b799ec19a2d3"
+  },
+  "tests/test_pin_guard.py": {
+    "replacement_sha256": "4605ff5f0ebb9096a5faf06cab1d5dab16bb9b1adfed5f9e15300e8e9d2d8b2b"
+  },
+  "tests/test_power.py": {
+    "replacement_sha256": "4b40d3f4a67a6b598fb56fc0a94e30b1074608730c3cbb32ba73f087086416e5",
+    "original_git_blob_sha1": "053a94dfbd27c6a0749260b4d972058890b75660"
+  },
+  "accesscontrol/__init__.py": {
+    "original_git_blob_sha1": "cba446807d18a9be3bb92767135e4341488b9cbc",
+    "replacement_sha256": "fb1cc71eb743e73f2a5cdd2b8ac659541d70e373f40012907446b7044b8d90bd"
+  },
+  "tests/test_input_guard.py": {
+    "original_git_blob_sha1": "2d235a8242d9e291d5e4024aee30e1a52b66d6fb",
+    "replacement_sha256": "0bb1d549faadba1bdac60ced6383c965e7c239122865b59ba1c0c751a312b8e9"
+  },
+  "RECOVERY_README.md": {
+    "replacement_sha256": "1081a1d01118485daddf483c7cfe654a51e454b6f309ca714ead5809a232afb4"
+  },
+  "accesscontrol/availability.py": {
+    "replacement_sha256": "02e64b3a184481aba0ff12e5f3f74277ae0849751cb31c5bc704737d30b0f82f"
+  },
+  "accesscontrol/availability_view.py": {
+    "replacement_sha256": "2abaad2bea7d66b7983412c47d068d76b8e1c458d5416cab85ddcffa1194220f"
+  },
+  "accesscontrol/demo_storage.py": {
+    "replacement_sha256": "8818f62ef7c851666d0d7db85b53854976502d9b51174ebb1b06c8a4c83862a5"
+  },
+  "accesscontrol/service_access.py": {
+    "replacement_sha256": "1ac9652e23b7c61c53dd10dce13e01490229746a5ee55b0f373c1084c09233b3"
+  },
+  "sql/009_availability.sql": {
+    "replacement_sha256": "40815114ee2c7bc8b53bf3e673ffbfc276b2614386f51464448be6efce349997"
+  },
+  "tests/test_availability.py": {
+    "replacement_sha256": "c108e2fa6a6a25f5369a1f113ffe92a17b636642f14efd7f7e8d9d186118f00e"
+  },
+  "tests/test_backlog_gui.py": {
+    "replacement_sha256": "d86615f99ea4a5e30124e1ca5e14ff02fddfaf185133d1be23c7d609693cc8bd"
+  },
+  "tests/test_demo_storage.py": {
+    "replacement_sha256": "083e43a99442b1168cb30642955209da27a198ae2f0119cef289491656dbac77"
+  },
+  "tests/test_service_access.py": {
+    "replacement_sha256": "78c70382ca99ea0e6263b6e1e7306ff4c5e22b2c06c680b2665327a46c056c55"
+  }
+}

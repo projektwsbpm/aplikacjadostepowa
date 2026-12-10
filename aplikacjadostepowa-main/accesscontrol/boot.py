@@ -1,0 +1,82 @@
+"""Real startup checks; the GUI separately enforces a ten-second minimum."""
+import time
+import numpy as np
+from .database import Database
+from .resilient import ResilientDatabase
+from .service import AccessService
+from .cameras import detect_devices
+from .power import read_ac_power
+
+
+def boot_system(config, password, report):
+    report('BOOT: sprawdzanie zasilania…','technical')
+    power=read_ac_power()
+    report('Zasilanie: '+('podstawowe' if power is True else 'awaryjne — bateria' if power is False else 'stan niedostępny'),'info')
+    db=None
+    service=None
+    devices=[]
+    if config.get('server') and config.get('database'):
+        report('BOOT: sprawdzanie SQL i szyfrowanej karty SD…','technical')
+        db=ResilientDatabase(Database(config,password),config,report)
+        try:
+            db.health()
+            report('SQL: online.' if db.online else 'SQL: offline — używana kopia użytkowników z karty SD.','success' if db.online else 'info')
+            report('Karta SD: '+str(db.card.root),'technical')
+            status=db.card.check_write()
+            report(f"Karta SD: zapis sprawny, zajętość {status['percent']:.1f}%.",'success')
+        except Exception as exc:
+            report('Magazyn danych: '+str(exc),'error')
+        if db.cache is not None:
+            service=AccessService(db,config)
+    else:
+        report('SQL: brak konfiguracji. Uzupełnij serwer i bazę w zakładce Konfiguracja.','error')
+    report('BOOT: wykrywanie kamer…','technical')
+    try:
+        devices=detect_devices()
+        report(f'Wykryto kamer: {len(devices)}.','info')
+        saved=config.get('cameras',[])
+        if service and saved:
+            available={d['identifier']:d for d in devices}
+            registered=[]
+            for camera in saved:
+                current=available.get(camera['identifier'])
+                registered.append(dict(camera,index=current['index'] if current else camera['index']))
+                if current is None: report('Brak kamery: '+camera['name'],'error')
+            service.start_cameras(registered)
+            deadline=time.monotonic()+max(3,db.cache['settings']['camera_failure_timeout_seconds'])
+            while time.monotonic()<deadline:
+                snapshots=service.snapshots(db.cache['settings'])
+                if snapshots and all(s.get('timestamp') for s in snapshots): break
+                time.sleep(0.1)
+            for snapshot in service.snapshots(db.cache['settings']):
+                report('Kamera '+snapshot['device']['name']+': '+('odbiera obraz' if snapshot.get('timestamp') else 'brak obrazu'),
+                       'success' if snapshot.get('timestamp') else 'error')
+        elif service:
+            report('Kamery nie zostały jeszcze skonfigurowane.','error')
+    except Exception as exc:
+        report('Sprawdzanie kamer: '+str(exc),'error')
+    models_ok=False
+    report('BOOT: wczytywanie i rozgrzewanie YuNet, SFace i antyspoofingu…','technical')
+    try:
+        target=service or AccessService(None,config)
+        target.load_models()
+        sample=np.zeros((160,160,3),dtype=np.uint8)
+        target.engine.extract_details(sample)
+        # Execute the recognition network too, not just its detector.
+        target.engine.recognizer.feature(np.zeros((112,112,3),dtype=np.uint8))
+        target.antispoof.evaluate(sample,(40,40,60,60),0.8)
+        models_ok=True
+        report('Modele wczytane i rozgrzane.','success')
+        if service and service.cameras:
+            report('BOOT: próbna analiza obrazu z kamer (bez decyzji dostępowej)…','technical')
+            for camera in service.cameras:
+                try:
+                    result=service.enrollment_sample(camera.device['id'])
+                    report('BOOT: próbna analiza zakończona — '+result['diagnostic'],'info')
+                except Exception as exc:
+                    report('BOOT: próbna analiza nie powiodła się dla '+camera.device['name']+': '+str(exc),'warning')
+        elif service:
+            report('BOOT: próbna analiza pominięta — brak uruchomionych kamer.','warning')
+    except Exception as exc:
+        report('Modele niedostępne: '+str(exc),'error')
+    return dict(db=db if service else None,service=service,devices=devices,models_ok=models_ok)

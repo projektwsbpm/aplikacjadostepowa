@@ -53,15 +53,15 @@ Dźwięk gra lokalnie oraz na połączonym stanowisku LAN z wybraną rolą Recep
 Plik dzwonka umieść w folderze `sounds` obok aplikacji. W ustawieniu wpisz jego nazwę; aplikacja zapisuje względne `sounds/nazwa.wav`. Nazwę można podać później.
 
 Stanowisko recepcji automatycznie wykrywa IP komputera przy wejściu, gdy pole IP jest puste. Wybierz role stanowisk i ustaw identyczny kod parowania oraz port. Wykrywanie wymaga wspólnej sieci lokalnej i dostępnego UDP; obraz, głos i sterowanie używają TCP (domyślnie oba 47861).
-### Build on Ubuntu and macOS
+### Build on Ubuntu
 
-On Ubuntu or macOS with Python 3.12 and the native ODBC/audio dependencies installed, run:
+On Ubuntu with Python 3.12 and the native ODBC/audio dependencies installed, run:
 
 ```bash
 bash ./build.sh
 ```
 
-The resulting `dist/FaceAccessControl-Ubuntu.zip` or `dist/FaceAccessControl-macOS.zip` contains the application, monitor, models and documentation. Windows continues to use `build.ps1` and produces both `FaceAccessControl-Windows.zip` (onefile) and `FaceAccessControl-Windows-Directory.zip` (onedir, recommended when antivirus flags onefile).
+The resulting `dist/FaceAccessControl-Ubuntu.zip` contains the application, monitor, models and documentation. macOS is not part of the automated build. Windows uses `build.ps1` and produces both `FaceAccessControl-Windows.zip` (onefile) and `FaceAccessControl-Windows-Directory.zip` (onedir, recommended when antivirus flags onefile).
 
 For explicit platform checks use `build-ubuntu.sh` or `build-macos.sh`; each refuses to run on the wrong operating system.
 

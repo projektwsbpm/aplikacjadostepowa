@@ -1,3 +1,14 @@
+## 1.4.55
+
+- Audyt i konsolidacja całego backlogu: interkom, role urządzeń, tryb serwisowy, harmonogram, SQL/SD, kamery, rejestracja twarzy, antyspoofing i workflow build/release.
+- Zachowano zakończenie rozmowy bez otwierania drzwi, brak timeoutu aktywnej rozmowy, automatyczne IP z heartbeat SQL z ręcznym fallbackiem oraz komunikaty połączenia.
+- Tryb serwisowy używa tej samej klawiatury co PIN; przed pierwszym błędem pokazuje instrukcję, a klawisze 2/4/6/8/0 wykonują odpowiednio wyłączenie, nawigację, naprawę i wyjście. Start, błędny PIN i anulowanie są audytowane.
+- Harmonogram tygodniowy jest bezterminowy; święta mają osobny wybór roku, nazwy, tryb normalny/weekend/niestandardowy, fallback po HTTP 403 i deduplikację Wigilii. Zapis pokazuje sukces dopiero po odczycie potwierdzającym stan z SQL.
+- Połączenia SQL zapisują bezpieczny dziennik diagnostyczny z rozróżnieniem błędu serwera, portu/zapory, sterownika, uwierzytelnienia i TLS. Zakres COM obejmuje pełną operację ODBC, aby bezpiecznie obsłużyć ponowienie po błędnych danych.
+- Symulacje awarii są sesyjne i nie są zapisywane przy zamykaniu aplikacji. Budowa Windows tworzy onefile i onedir z modelami, dźwiękami, dokumentacją oraz zależnościami audio.
+- Dodano opcjonalny backend `aiortc` + `sounddevice` (Opus/DTLS-SRTP, pełny duplex, sygnalizacja przez istniejący kanał); dotychczasowy Qt audio pozostaje fallbackiem.
+- Workflow buduje Windows i Ubuntu oraz publikuje release wyłącznie ręcznie po uruchomieniu workflow; build macOS usunięto z automatu.
+
 ## 1.4.52
 
 - INT-07: keep an authenticated intercom connection alive indefinitely while the call is quiet; only pairing has a timeout, and an active call ends explicitly or when the socket closes.

@@ -9,20 +9,21 @@ rm -rf dist build
 
 DATA_ARGS=(--add-data "sql:sql" --add-data "assets:assets" --add-data "sounds:sounds")
 "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onefile --windowed \
-  --name FaceAccessControl "${DATA_ARGS[@]}" --collect-data cv2 main.py
+  --name FaceAccessControl "${DATA_ARGS[@]}" --collect-data cv2 --collect-all aiortc --collect-all sounddevice --hidden-import av main.py
 "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onefile --windowed \
-  --name FaceAccessMonitor "${DATA_ARGS[@]}" monitor.py
+  --name FaceAccessMonitor "${DATA_ARGS[@]}" --collect-all aiortc --collect-all sounddevice --hidden-import av monitor.py
 
-mkdir -p dist/models dist/docs
+mkdir -p dist/models dist/docs dist/sounds
 cp -f models/* dist/models/
-cp -f README.md THIRD_PARTY_NOTICES.md dist/
+cp -f sounds/* dist/sounds/
+cp -f README.md THIRD_PARTY_NOTICES.md IMPLEMENTED_MANIFEST.md dist/
 cp -f docs/offline-and-monitor.md docs/recepcja-interkom.md docs/dodatkowe-funkcje.md dist/docs/
 cp -f docs/Face_Access_Control_Funkcje_Planowane.docx docs/Face_Access_Control_Instrukcja_Uzytkownika.docx dist/docs/
 
-case "$(uname -s)" in
-  Darwin) PLATFORM=macOS ;;
-  Linux) PLATFORM=Ubuntu ;;
-  *) echo "Unsupported platform: $(uname -s)" >&2; exit 1 ;;
-esac
-(cd dist && zip -qr "FaceAccessControl-${PLATFORM}.zip" FaceAccessControl FaceAccessMonitor models docs README.md THIRD_PARTY_NOTICES.md)
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo 'Ten workflow buduje tylko Ubuntu/Linux. Build macOS jest wyłączony.' >&2
+  exit 1
+fi
+PLATFORM=Ubuntu
+(cd dist && zip -qr "FaceAccessControl-${PLATFORM}.zip" FaceAccessControl FaceAccessMonitor models sounds docs README.md THIRD_PARTY_NOTICES.md IMPLEMENTED_MANIFEST.md)
 echo "Built dist/FaceAccessControl-${PLATFORM}.zip"

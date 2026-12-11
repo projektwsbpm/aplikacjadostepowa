@@ -6,15 +6,15 @@ python -m pip install -r requirements.txt pyinstaller==6.12.0
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 python download_models.py
 if ($LASTEXITCODE -ne 0) { throw 'Model download or verification failed' }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --collect-data cv2 --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --collect-data cv2 --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessMonitor --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows monitor.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessMonitor --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Monitor build failed' }
 # Windows Defender and some endpoint products are less suspicious of an onedir
 # distribution than a self-extracting onefile executable.
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessControl-Directory --collect-data cv2 --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessControl-Directory --collect-data cv2 --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Windows onedir build failed' }
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessMonitor-Directory --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --hidden-import keyring.backends.Windows monitor.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessMonitor-Directory --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Windows monitor onedir build failed' }
 # Verify the shipped PAD model executes with the pinned OpenCV runtime.
 python -c "from accesscontrol.antispoof import AntiSpoofEngine; import numpy as np; e=AntiSpoofEngine('models/MiniFASNetV2.onnx'); print(e.evaluate(np.zeros((160,160,3),dtype=np.uint8),(40,40,60,60),0.8))"
@@ -47,16 +47,16 @@ New-Item -ItemType Directory -Force dist/models | Out-Null
 Copy-Item models/* dist/models/ -Force
 New-Item -ItemType Directory -Force dist/sounds | Out-Null
 Copy-Item sounds/* dist/sounds/ -Force
-Copy-Item README.md,THIRD_PARTY_NOTICES.md dist/ -Force
+Copy-Item README.md,THIRD_PARTY_NOTICES.md,IMPLEMENTED_MANIFEST.md dist/ -Force
 New-Item -ItemType Directory -Force dist/docs | Out-Null
 Copy-Item docs/offline-and-monitor.md,docs/recepcja-interkom.md,docs/dodatkowe-funkcje.md,docs/Face_Access_Control_Funkcje_Planowane.docx,docs/Face_Access_Control_Instrukcja_Uzytkownika.docx dist/docs/ -Force
-Compress-Archive -Path dist/FaceAccessControl.exe,dist/FaceAccessMonitor.exe,dist/models,dist/docs,dist/sounds,dist/README.md,dist/THIRD_PARTY_NOTICES.md -DestinationPath dist/FaceAccessControl-Windows.zip -Force
+Compress-Archive -Path dist/FaceAccessControl.exe,dist/FaceAccessMonitor.exe,dist/models,dist/docs,dist/sounds,dist/README.md,dist/THIRD_PARTY_NOTICES.md,dist/IMPLEMENTED_MANIFEST.md -DestinationPath dist/FaceAccessControl-Windows.zip -Force
 foreach ($bundle in @('FaceAccessControl-Directory','FaceAccessMonitor-Directory')) {
     New-Item -ItemType Directory -Force (Join-Path "dist/$bundle" 'models'),(Join-Path "dist/$bundle" 'sounds'),(Join-Path "dist/$bundle" 'docs') | Out-Null
     Copy-Item models/* (Join-Path "dist/$bundle" 'models') -Force
     Copy-Item sounds/* (Join-Path "dist/$bundle" 'sounds') -Force
     Copy-Item docs/offline-and-monitor.md,docs/recepcja-interkom.md,docs/dodatkowe-funkcje.md,docs/Face_Access_Control_Funkcje_Planowane.docx,docs/Face_Access_Control_Instrukcja_Uzytkownika.docx (Join-Path "dist/$bundle" 'docs') -Force
-    Copy-Item README.md,THIRD_PARTY_NOTICES.md "dist/$bundle" -Force
+    Copy-Item README.md,THIRD_PARTY_NOTICES.md,IMPLEMENTED_MANIFEST.md "dist/$bundle" -Force
 }
 Compress-Archive -Path dist/FaceAccessControl-Directory,dist/FaceAccessMonitor-Directory -DestinationPath dist/FaceAccessControl-Windows-Directory.zip -Force
 Write-Host 'Built dist/FaceAccessControl-Windows.zip and dist/FaceAccessControl-Windows-Directory.zip'

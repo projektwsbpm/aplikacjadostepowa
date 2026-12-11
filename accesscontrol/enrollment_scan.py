@@ -14,6 +14,32 @@ def smile_classifier():
     return cv2.CascadeClassifier(str(path)) if path.is_file() else None
 
 
+def face_luminance(frame, box):
+    """Measure exposure on the face, never on the dark/bright background."""
+    x,y,width,height=(int(v) for v in box)
+    height0,width0=frame.shape[:2]
+    x=max(0,x); y=max(0,y)
+    crop=frame[y:min(height0,y+height),x:min(width0,x+width)]
+    if crop.size==0:
+        return None
+    grey=cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY).astype(np.float32)
+    return dict(mean=float(grey.mean()),spread=float(grey.std()),
+                low=float(np.mean(grey<18)),high=float(np.mean(grey>245)))
+
+
+def face_luminance_issue(stats):
+    if not stats:
+        return 'face_exposure_unknown'
+    # Do not use the scene average: a dark room/background is acceptable when
+    # the face itself has enough signal. Reject only a genuinely unreadable
+    # face or a saturated one.
+    if stats['mean'] < 28 or (stats['mean'] < 42 and stats['spread'] < 10):
+        return 'face_too_dark'
+    if stats['mean'] > 245 or stats['high'] > .72:
+        return 'face_overexposed'
+    return None
+
+
 def analyze_enrollment_frame(frame, box):
     x,y,width,height=box
     image_height,image_width=frame.shape[:2]
@@ -53,7 +79,8 @@ class EnrollmentScan:
     def add(self,sample):
         stamp=sample.get('frame_timestamp',0)
         embedding=sample.get('embedding')
-        if (sample['count']!=1 or embedding is None or sample.get('sharpness',0)<20
+        if (sample['count']!=1 or embedding is None or sample.get('quality_issue')
+                or sample.get('sharpness',0)<20
                 or not self.last_frame<stamp<=self.deadline):
             return
         self.last_frame=stamp

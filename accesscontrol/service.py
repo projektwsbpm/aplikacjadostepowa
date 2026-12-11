@@ -301,6 +301,7 @@ class AccessService:
         embedding=None
         boxes=[]
         quality=''
+        quality_issue=None
         sharpness,smile_width=0.0,None
         if frame is None:
             issue=snapshot.get('image_issue')
@@ -329,6 +330,16 @@ class AccessService:
                 reason='Wykryto twarz, ale nie udało się utworzyć wzorca.'
             else:
                 reason='Wykryto jedną twarz. Kliknij „Gotowy do skanowania”.'
+                if boxes:
+                    from .enrollment_scan import analyze_enrollment_frame,face_luminance,face_luminance_issue
+                    exposure=face_luminance(frame,boxes[0])
+                    exposure_issue=face_luminance_issue(exposure)
+                    quality_issue=exposure_issue
+                    if exposure:
+                        quality+=f'; jasność twarzy (0–255): {exposure["mean"]:.0f}; kontrast twarzy: {exposure["spread"]:.1f}'
+                    if exposure_issue:
+                        reason={'face_too_dark':'Twarz jest zbyt ciemna — ustaw równomierne światło na twarzy.',
+                                'face_overexposed':'Twarz jest prześwietlona — ustaw równomierne światło na twarzy.'}.get(exposure_issue,reason)
                 if analyze and boxes:
                     from .enrollment_scan import analyze_enrollment_frame
                     sharpness,smile_width=analyze_enrollment_frame(frame,boxes[0])
@@ -340,7 +351,8 @@ class AccessService:
             diagnostic+=' Szczegóły kamery: '+label(snapshot['error'])
         return dict(camera_id=camera_id,count=count,embedding=embedding,frame=frame,boxes=boxes,
                     model=self.engine.identifier,reason=reason,diagnostic=diagnostic,sampled_at=sampled_at,
-                    frame_timestamp=snapshot['timestamp'],sharpness=sharpness,smile_width=smile_width)
+                    frame_timestamp=snapshot['timestamp'],sharpness=sharpness,smile_width=smile_width,
+                    quality_issue=quality_issue)
 
     def enroll(self,operator,user,camera_id):
         if self.engine is None:

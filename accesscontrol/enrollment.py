@@ -195,7 +195,8 @@ class EnrollmentDialog(W.QDialog):
                 or sample['camera_id']!=self.camera.currentData()):
             return
         self.analysis=sample
-        self.candidate=sample if sample['count']==1 and sample['embedding'] is not None else None
+        self.candidate=sample if (sample['count']==1 and sample['embedding'] is not None
+                                  and not sample.get('quality_issue')) else None
         if self.scan is not None:
             self.scan.add(sample)
             set_message(self.status,'Utrzymaj twarz w kadrze.' if self.candidate else sample['reason'],error=self.candidate is None)

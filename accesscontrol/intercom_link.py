@@ -131,8 +131,12 @@ class IntercomLink:
             sock.sendall(encode(CONTROL,json.dumps({'type':'hello','token':self.token}).encode()))
         while not self.stop_event.is_set():
             now=time.monotonic()
-            if now-last_receive>(10 if authenticated else 4):
-                raise ValueError('Przekroczony czas połączenia.')
+            # Before pairing, abandon a half-open connection.  Once the
+            # intercom is authenticated there is deliberately no idle-call
+            # timeout: a quiet conversation must remain connected until one
+            # side explicitly ends it or the socket actually disappears.
+            if not authenticated and now-last_receive>4:
+                raise ValueError('Przekroczony czas parowania.')
             if authenticated:
                 for _ in range(8):
                     try: packet=self.outgoing.get_nowait()

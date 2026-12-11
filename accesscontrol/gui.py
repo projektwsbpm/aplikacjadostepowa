@@ -204,7 +204,10 @@ class MainWindow(W.QMainWindow):
         # schedule remains immediately before it.
         self.diagnostics_index=self.tabs.indexOf(self.diagnostics)
         self.tabs.removeTab(self.diagnostics_index)
-        self.diagnostics_index=self.tabs.insertTab(3,self.diagnostics,'5 · Diagnostyka')
+        # During bootstrap the original four-tab setup is kept for backwards
+        # compatibility; after a backend is active it is renumbered to 5
+        # when diagnostics is moved behind the schedule tab.
+        self.diagnostics_index=self.tabs.insertTab(3,self.diagnostics,'4 · Diagnostyka')
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)

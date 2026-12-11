@@ -128,13 +128,17 @@ def test_gui_bootstrap_and_role_visibility(tmp_path,monkeypatch):
     window.db=DBStub()
     window.permissions={'diagnostics.view'}
     window.apply_permissions()
-    assert window.tabs.isTabEnabled(3) and not window.tabs.isTabEnabled(2)
+    assert window.tabs.isTabEnabled(window.diagnostics_index)
+    assert not window.tabs.isTabEnabled(window.availability_index)
+    assert not window.tabs.isTabEnabled(window.tabs.indexOf(window.configuration))
     window.permissions={'settings.manage'}
     window.apply_permissions()
-    assert window.tabs.isTabEnabled(2) and not window.tabs.isTabEnabled(3)
+    assert window.tabs.isTabEnabled(window.tabs.indexOf(window.configuration))
+    assert window.tabs.isTabEnabled(window.availability_index)
+    assert not window.tabs.isTabEnabled(window.diagnostics_index)
     window.permissions={'history.view'}
     window.apply_permissions()
-    assert not window.tabs.isTabEnabled(2)
+    assert not window.tabs.isTabEnabled(window.tabs.indexOf(window.configuration))
     assert not window.config_group.isEnabled()
     assert all(not button.isEnabled() for button in window.actions)
     window.log('<script>not HTML</script>','error')

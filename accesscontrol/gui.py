@@ -198,12 +198,12 @@ class MainWindow(W.QMainWindow):
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
         self.availability_view=AvailabilityView(self)
         self.availability_index=self.tabs.addTab(self.availability_view,'Harmonogram pracy manipulatora')
-        # Diagnostics is deliberately the last tab; it is the service
-        # operator's final destination and must not be hidden between the
-        # configuration and role-specific views.
+        # Keep the bootstrap tab order stable for the setup screen. Once a
+        # real/demo backend is active, diagnostics is moved to the end so the
+        # schedule remains immediately before it.
         self.diagnostics_index=self.tabs.indexOf(self.diagnostics)
         self.tabs.removeTab(self.diagnostics_index)
-        self.diagnostics_index=self.tabs.addTab(self.diagnostics,'4 · Diagnostyka')
+        self.diagnostics_index=self.tabs.insertTab(3,self.diagnostics,'4 · Diagnostyka')
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)
@@ -250,10 +250,22 @@ class MainWindow(W.QMainWindow):
     def show_sql_stage(self,message):
         self.log(message,'technical')
 
+    def move_diagnostics_last(self):
+        index=self.tabs.indexOf(self.diagnostics)
+        if index<0 or index==self.tabs.count()-1:
+            self.diagnostics_index=index
+            return
+        self.tabs.removeTab(index)
+        self.diagnostics_index=self.tabs.addTab(self.diagnostics,'4 · Diagnostyka')
+        self.security_index=self.tabs.indexOf(self.security_view)
+        self.reception_index=self.tabs.indexOf(self.reception_view)
+        self.availability_index=self.tabs.indexOf(self.availability_view)
+
     def begin_boot(self):
         self.log('BOOT: rozpoczęcie autotestu systemu (minimum 10 sekund).','info')
         def done(result):
             self.db=result['db']
+            self.move_diagnostics_last()
             self.service=result['service']
             self.configure_security_capture()
             self.devices=result['devices']
@@ -304,6 +316,7 @@ class MainWindow(W.QMainWindow):
             return db,devices
         def done(result):
             self.db, self.devices=result
+            self.move_diagnostics_last()
             self.config=dict(self.db.config)
             self.service=AccessService(self.db,self.config)
             self.configure_security_capture()
@@ -1295,6 +1308,7 @@ class MainWindow(W.QMainWindow):
             if self.service:
                 self.service.stop_cameras()
             self.db=database
+            self.move_diagnostics_last()
             self.config=cfg
             self.service=AccessService(database,cfg)
             self.configure_security_capture()

@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 import socket
+import hashlib
 import re
 from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
@@ -137,6 +138,10 @@ class MainWindow(W.QMainWindow):
         self.health_busy=False
         self.last_sql_background_error=''
         self.health_due=0.0
+        self.intercom_endpoint_id=str(uuid.uuid4())
+        self.intercom_peer_due=0.0
+        self.intercom_peer_busy=False
+        self.intercom_target=None
         self.db=None
         self.service=None
         self.permissions=set()
@@ -704,7 +709,7 @@ class MainWindow(W.QMainWindow):
         self.integrated.setChecked(self.config.get('integrated',True))
         self.trust=W.QCheckBox('Ufaj certyfikatowi serwera (lokalne środowisko szkolne)')
         self.trust.setChecked(self.config.get('trust_certificate',False))
-        self.remember=W.QCheckBox('Zapamiętaj hasło SQL w Menedżerze poświadczeń Windows')
+        self.remember=W.QCheckBox('Zapisz hasło SQL w przenośnym pliku (jawny tekst)')
         self.create_db=W.QCheckBox('Utwórz bazę, jeśli nie istnieje (wymaga uprawnień na serwerze)')
         for label,widget in [('Serwer / instancja',self.server),('Baza danych',self.database),('',self.integrated),('Login SQL',self.username),('Hasło SQL',self.password),('',self.trust),('',self.remember),('',self.create_db)]:
             form.addRow(label,widget)
@@ -1310,14 +1315,6 @@ class MainWindow(W.QMainWindow):
         mode=selected_mode if selected_mode in ('controller','reception') else 'off'
         token=self.lan_token.text().strip()
         host=self.lan_host.text().strip()
-        if mode=='reception' and not host and isinstance(self.db,ResilientDatabase):
-            try:
-                host=self.db.reception_controller_ip() or ''
-            except Exception as exc:
-                warning(self,'Interkom LAN','Nie można pobrać adresu IP manipulatora z monitoringu SQL: '+str(exc));return
-            if not host:
-                warning(self,'Interkom LAN','Monitoring SQL nie ma jeszcze adresu IP manipulatora przypisanego do Recepcji. Poczekaj na heartbeat albo wpisz IP ręcznie.');return
-            self.lan_host.setText(host)
         if mode!='off' and len(token)<8:
             warning(self,'Interkom LAN','Podaj ten sam kod parowania na obu komputerach (minimum 8 znaków). IP może pozostać puste.')
             return
@@ -1327,16 +1324,17 @@ class MainWindow(W.QMainWindow):
                      intercom_echo_guard=self.echo_guard.isChecked())
             self.persist_config(cfg)
             self.config=cfg
-            self.reception_lan.start(mode,host,self.lan_port.value(),token)
-            self.lan_status.setText('Uruchamianie połączenia…' if mode!='off' else 'Połączenie wyłączone')
+            self.intercom_peer_due=0.0
+            self.poll_reception_peer()
             self.apply_permissions()
         except Exception as exc:
             warning(self,'Interkom LAN',str(exc))
 
     def stop_reception_lan(self):
         self.reception_lan.stop()
+        self.intercom_target=None
         self.lan_status.setText('Rozłączono')
-        self.config=dict(self.config,intercom_mode='off')
+        self.config=dict(self.config,device_role='off',intercom_mode='off')
         with C.QSignalBlocker(self.device_mode):
             self.device_mode.setCurrentIndex(self.device_mode.findData('off'))
         with C.QSignalBlocker(self.lan_mode):
@@ -1356,12 +1354,74 @@ class MainWindow(W.QMainWindow):
         self.tabs.setTabText(self.reception_index,'Recepcja • Dzwonek' if call else 'Recepcja')
         pending=bool(self.service and (self.service.pending or self.service.active_attempt))
         self.reception_view.set_call(call,visible and not self.busy and not pending and not self.reception_lan.awaiting)
+        if visible and not call and not self.demo_active and self.config.get('device_role')=='reception':
+            status=self.lan_status.text()
+            if status:
+                self.reception_view.status.setText(self.reception_view.status.text()+'\n'+status)
         if call and self.tabs.currentIndex()==self.reception_index and self.service and self.reception_lan.mode!='reception':
             snapshots=self.service.snapshots(self.settings,copy_frame=False)
             usable=next((s for s in snapshots if s['frame'] is not None),None)
             self.reception_view.preview.render([usable] if usable else [])
         elif not visible:
             self.reception_view.preview.render(())
+
+    def poll_reception_peer(self):
+        if self.demo_active:
+            return
+        mode=self.config.get('device_role')
+        if mode not in ('controller','reception'):
+            if self.intercom_target is not None:
+                self.reception_lan.stop()
+                self.intercom_target=None
+            return
+        token=self.lan_token.text().strip()
+        host=self.lan_host.text().strip()
+        port=self.lan_port.value()
+        if len(token)<8:
+            self.lan_status.setText('Ustaw wspólny kod parowania (minimum 8 znaków).')
+            return
+        def start(address,peer_port):
+            target=(mode,address,peer_port,token)
+            if self.intercom_target!=target:
+                self.reception_lan.start(*target)
+                self.intercom_target=target
+                self.lan_status.setText('Oczekiwanie na połączenie z drugim stanowiskiem…')
+        if mode=='controller' or host:
+            start(host if mode=='reception' else '',port)
+        db=self.db
+        if (self.intercom_peer_busy or not isinstance(db,ResilientDatabase)
+                or not db.online or time.monotonic()<self.intercom_peer_due):
+            return
+        self.intercom_peer_busy=True
+        self.intercom_peer_due=time.monotonic()+5
+        endpoint=self.intercom_endpoint_id
+        pairing=hashlib.sha256(token.encode()).hexdigest()
+        def work():
+            try:
+                from .config import local_ipv4
+                address=local_ipv4()
+                if not address:
+                    return None,'Brak lokalnego adresu IP do zgłoszenia w SQL.'
+                return db.reception_peer(endpoint,mode,address,port,pairing),None
+            except Exception as exc:
+                return None,error_text(exc)
+        def done(result):
+            self.intercom_peer_busy=False
+            if (db is not self.db or mode!=self.config.get('device_role')
+                    or token!=self.lan_token.text().strip()):
+                return
+            peer,error=result
+            if error:
+                self.lan_status.setText('Interkom — wykrywanie przez SQL: '+error)
+            elif mode=='reception' and not self.lan_host.text().strip():
+                if peer:
+                    start(*peer)
+                else:
+                    if self.intercom_target is not None:
+                        self.reception_lan.stop()
+                        self.intercom_target=None
+                    self.lan_status.setText('Oczekiwanie na manipulator recepcji zgłoszony w SQL…')
+        self.run(work,done,exclusive=False)
 
     def reception_action(self,action):
         if self.administrator_mode:return
@@ -1474,7 +1534,10 @@ class MainWindow(W.QMainWindow):
         selection=self.accounts.currentData()
         def work():
             operators=db.operators()
-            op=selected if any(o['id']==selected for o in operators) else (operators[0]['id'] if operators else None)
+            saved_mode=self.config.get('device_role')
+            reception=next((o['id'] for o in operators if o['role_name']=='Reception'),None)
+            fallback=reception if saved_mode in ('controller','reception') and reception is not None else (operators[0]['id'] if operators else None)
+            op=selected if any(o['id']==selected for o in operators) else fallback
             perms=db.permissions(op) if op else set()
             _,settings=db.settings()
             roles=db.roles() if perms & {'roles.manage','operators.manage'} else []
@@ -1499,10 +1562,13 @@ class MainWindow(W.QMainWindow):
             for op in self.operator_list:
                 self.accounts.addItem(f"{op['display_name']} — {label(op['role_name'])}",op['id'])
                 if op['role_name']=='Reception':
-                    self.accounts.addItem(f"{op['display_name']} — Recepcja · symulator",(op['id'],'reception'))
                     self.accounts.addItem(f"{op['display_name']} — Recepcja · manipulator",(op['id'],'controller'))
+            if selection is None and self.config.get('device_role')=='controller':
+                selection_to_restore=(data['op'],'controller')
+            else:
+                selection_to_restore=selection
             selected_index=next((i for i in range(self.accounts.count())
-                                 if self.accounts.itemData(i)==selection),-1) if selected==data['op'] else -1
+                                 if self.accounts.itemData(i)==selection_to_restore),-1)
             self.accounts.setCurrentIndex(selected_index if selected_index>=0 else self.accounts.findData(data['op']))
             self.accounts.blockSignals(False)
             for key,field in self.setting_fields.items():
@@ -1535,8 +1601,18 @@ class MainWindow(W.QMainWindow):
 
     def switch_operator(self):
         selection=self.accounts.currentData()
-        mode=selection[1] if isinstance(selection,tuple) else 'off'
+        account=next((item for item in self.operator_list if item['id']==self.operator),None)
+        mode=(selection[1] if isinstance(selection,tuple) else
+              'reception' if account and account['role_name']=='Reception' else 'off')
         self.config['device_role']=mode
+        self.intercom_peer_due=0.0
+        if isinstance(self.db,ResilientDatabase) and not self.demo_active:
+            self.config.update(intercom_mode=mode,intercom_host=self.lan_host.text().strip(),
+                               intercom_port=self.lan_port.value(),intercom_token=self.lan_token.text().strip())
+            try:
+                self.persist_config(self.config)
+            except OSError as exc:
+                self.log('Nie zapisano trybu urządzenia: '+str(exc),'error')
         with C.QSignalBlocker(self.device_mode):
             self.device_mode.setCurrentIndex(self.device_mode.findData(mode))
         self.permissions=set()
@@ -2087,6 +2163,7 @@ class MainWindow(W.QMainWindow):
     def tick(self):
         self.finish_boot_if_ready()
         self.poll_backend()
+        self.poll_reception_peer()
         self.poll_power()
         if not self.service:
             return

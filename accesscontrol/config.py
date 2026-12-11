@@ -1,4 +1,4 @@
-"""Machine-local preferences. Passwords are stored in the OS credential vault."""
+"""Machine-local preferences and optional portable SQL credentials."""
 import json
 import os
 import sys
@@ -117,9 +117,19 @@ def secret_key(config):
 def load_password(config):
     if config.get("integrated", True):
         return ""
+    path=APP_DIR / "sql-credentials.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8")).get(secret_key(config), "")
     import keyring
     return keyring.get_password("FaceAccessControl", secret_key(config)) or ""
 
 def store_password(config, password):
-    import keyring
-    keyring.set_password("FaceAccessControl", secret_key(config), password)
+    APP_DIR.mkdir(parents=True,exist_ok=True)
+    path=APP_DIR / "sql-credentials.json"
+    entries=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    entries[secret_key(config)]=password
+    temp=path.with_suffix(".tmp")
+    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+    with os.fdopen(fd,"w",encoding="utf-8") as file:
+        json.dump(entries,file)
+    temp.replace(path)

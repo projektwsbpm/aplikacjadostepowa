@@ -70,6 +70,9 @@ class Database:
     def __init__(self, config, password=''):
         self.config = dict(config)
         self.password = password
+        self._login_lock=threading.Lock()
+        self._login_error=None
+        self._connected_once=False
 
     @contextmanager
     def _com_scope(self):
@@ -91,6 +94,14 @@ class Database:
                 ole32.CoUninitialize()
 
     def connect(self, master=False, autocommit=False):
+        with self._login_lock:
+            if not self.config.get('integrated',True) and not self.password:
+                raise RuntimeError('Nie można połączyć z SQL. Brak hasła — pominięto połączenie.')
+            if self._login_error:
+                raise RuntimeError(self._login_error)
+            return self._connect(master,autocommit)
+
+    def _connect(self, master, autocommit):
         cfg = self.config
         parts = {'DRIVER': cfg.get('driver', 'ODBC Driver 18 for SQL Server'),
                  'SERVER': cfg['server'], 'DATABASE': 'master' if master else cfg['database'],
@@ -106,12 +117,19 @@ class Database:
                                         timeout=5, autocommit=autocommit)
         except Exception as exc:
             path=write_sql_diagnostic(cfg,stage,exc)
-            if 'login failed for user' in str(exc).lower():
+            sqlstate=str(exc.args[0]) if exc.args else ''
+            if sqlstate=='28000' or '18456' in str(exc) or 'login failed' in str(exc).lower():
                 username=cfg.get('username') if not cfg.get('integrated',True) else None
                 account=f' użytkownika „{username}”' if username else ''
-                raise RuntimeError(f'Nie można połączyć z SQL. Serwer odrzucił logowanie{account}.') from exc
+                self._login_error=f'Nie można połączyć z SQL. Serwer odrzucił logowanie{account}. Ponów ręcznie przez „Połącz / sprawdź”.'
+                raise RuntimeError(self._login_error) from exc
             reason=sql_failure_reason(exc)
-            raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
+            message=f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]'
+            if not cfg.get('integrated',True) and not self._connected_once:
+                message+=' Ponów ręcznie przez „Połącz / sprawdź”.'
+                self._login_error=message
+            raise RuntimeError(message) from exc
+        self._connected_once=True
         connection.timeout = 10
         write_sql_diagnostic(cfg,stage,status='connected')
         return connection
@@ -960,6 +978,23 @@ class Database:
                 WHERE z.zone_id=1 AND h.ip_address IS NOT NULL AND LTRIM(RTRIM(h.ip_address))<>''
                 ORDER BY h.last_seen_at DESC''').fetchone()
             return row[0] if row else None
+
+    def reception_peer(self, endpoint_id, mode, address, port, pairing):
+        with self.transaction() as cur:
+            self.lock(cur,'FaceAccessControl.IntercomEndpoints')
+            cur.execute("""IF OBJECT_ID('dbo.intercom_endpoints','U') IS NULL
+                CREATE TABLE dbo.intercom_endpoints (
+                    endpoint_id uniqueidentifier PRIMARY KEY, mode varchar(10) NOT NULL,
+                    ip_address varchar(45) NOT NULL, port int NOT NULL,
+                    pairing char(64) NOT NULL, seen_at datetime2 NOT NULL)""")
+            cur.execute("""DELETE dbo.intercom_endpoints WHERE seen_at<DATEADD(second,-30,SYSUTCDATETIME()) OR endpoint_id=?;
+                INSERT dbo.intercom_endpoints VALUES (?,?,?,?,?,SYSUTCDATETIME())""",
+                endpoint_id,endpoint_id,mode,address,port,pairing)
+            row=cur.execute("""SELECT TOP(1) ip_address,port FROM dbo.intercom_endpoints
+                WHERE mode=? AND pairing=? AND endpoint_id<>?
+                ORDER BY seen_at DESC,endpoint_id""",
+                'controller' if mode=='reception' else 'reception',pairing,endpoint_id).fetchone()
+            return (row[0],int(row[1])) if row else None
 
     def check_controller_heartbeats(self):
         with self.transaction() as cur:

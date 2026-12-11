@@ -21,6 +21,9 @@ def boot_system(config, password, report):
         db=ResilientDatabase(Database(config,password),config,report)
         try:
             db.health()
+            if not db.online and db.last_health_error:
+                sql_error=db.last_health_error
+                report(sql_error,'error')
             report('SQL: online.' if db.online else 'SQL: offline — używana kopia użytkowników z karty SD.','success' if db.online else 'info')
             report('Karta SD: '+str(db.card.root),'technical')
             status=db.card.check_write()

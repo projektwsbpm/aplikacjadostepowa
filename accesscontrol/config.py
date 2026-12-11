@@ -30,6 +30,7 @@ def local_ipv4():
         pass
     return None
 DEFAULT_DOORBELL_SOUND = "sounds/doorbell.wav"
+SIMULATION_KEYS = {'simulate_db_failure','simulate_sd_failure','simulate_sd_full','simulate_controller_offline'}
 NEUTRAL_TEMPLATE_LIMIT = 3
 SMILE_TEMPLATE_LIMIT = 2
 DEFAULT_SETTINGS = {
@@ -86,6 +87,10 @@ def load_config():
     config.pop('detector_path', None)
     config.pop('recognizer_path', None)
     config.pop('audible_sound_path', None)
+    # Failure simulations are session-only. Discard values written by older
+    # versions so a previous test cannot poison the next real startup.
+    for key in SIMULATION_KEYS:
+        config.pop(key,None)
     if not config.get("doorbell_sound_path"):
         config["doorbell_sound_path"] = DEFAULT_DOORBELL_SOUND
     return config
@@ -99,7 +104,7 @@ def camera_profile(config, identifier):
 
 
 def save_config(config):
-    config = {k:v for k,v in config.items() if k not in ('detector_path','recognizer_path','audible_sound_path')}
+    config = {k:v for k,v in config.items() if k not in ('detector_path','recognizer_path','audible_sound_path') and k not in SIMULATION_KEYS}
     APP_DIR.mkdir(parents=True, exist_ok=True)
     path = APP_DIR / "config.json"
     temporary = path.with_suffix(".tmp")

@@ -5,8 +5,8 @@ from datetime import datetime
 import re
 import sys
 import threading
-import numpy as np
 from contextlib import contextmanager
+import numpy as np
 import pyodbc
 from .config import APP_DIR, DEFAULT_SETTINGS, PERMISSIONS, resource_path, NEUTRAL_TEMPLATE_LIMIT, SMILE_TEMPLATE_LIMIT, effective_settings
 from .power import power_event_details, POWER_EVENTS
@@ -68,6 +68,33 @@ class Database:
         self.config = dict(config)
         self.password = password
 
+    @contextmanager
+    def _com_scope(self):
+        """Keep COM initialized for the complete ODBC operation on Windows.
+
+        Initializing COM only around ``pyodbc.connect`` and uninitializing it
+        before the returned connection is used can crash the Windows ODBC
+        stack (especially after a failed connection is retried).  The scope
+        therefore covers cursor work, commit/rollback and close.
+        """
+        initialized=False
+        if sys.platform=='win32':
+            try:
+                import comtypes
+                comtypes.CoInitialize()
+                initialized=True
+            except Exception:
+                pass
+        try:
+            yield
+        finally:
+            if initialized:
+                try:
+                    import comtypes
+                    comtypes.CoUninitialize()
+                except Exception:
+                    pass
+
     def connect(self, master=False, autocommit=False):
         cfg = self.config
         parts = {'DRIVER': cfg.get('driver', 'ODBC Driver 18 for SQL Server'),
@@ -79,46 +106,31 @@ class Database:
             parts.update(UID=cfg['username'], PWD=self.password)
         stage='master' if master else 'database'
         write_sql_diagnostic(cfg,stage,status='started')
-        com_initialized=False
-        if sys.platform=='win32':
-            try:
-                import comtypes
-                comtypes.CoInitialize()
-                com_initialized=True
-            except Exception:
-                pass
         try:
-            try:
-                connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
-                                            timeout=5, autocommit=autocommit)
-            except Exception as exc:
-                path=write_sql_diagnostic(cfg,stage,exc)
-                reason=sql_failure_reason(exc)
-                raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
-            connection.timeout = 10
-            write_sql_diagnostic(cfg,stage,status='connected')
-            return connection
-        finally:
-            if com_initialized:
-                try:
-                    import comtypes
-                    comtypes.CoUninitialize()
-                except Exception:
-                    pass
+            connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
+                                        timeout=5, autocommit=autocommit)
+        except Exception as exc:
+            path=write_sql_diagnostic(cfg,stage,exc)
+            reason=sql_failure_reason(exc)
+            raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
+        connection.timeout = 10
+        write_sql_diagnostic(cfg,stage,status='connected')
+        return connection
 
     @contextmanager
     def transaction(self):
-        connection = self.connect()
-        try:
-            cursor = connection.cursor()
-            cursor.execute('SET XACT_ABORT ON; IF @@TRANCOUNT=0 BEGIN TRANSACTION')
-            yield cursor
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+        with self._com_scope():
+            connection = self.connect()
+            try:
+                cursor = connection.cursor()
+                cursor.execute('SET XACT_ABORT ON; IF @@TRANCOUNT=0 BEGIN TRANSACTION')
+                yield cursor
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
 
     def read(self, sql, *parameters):
         with self.transaction() as cur:
@@ -160,9 +172,10 @@ class Database:
             raise ValueError('Database name must use letters, digits and underscores, starting with a letter.')
         if create_database:
             report('SQL: sprawdzanie istnienia bazy w master.')
-            with self.connect(master=True, autocommit=True) as connection:
-                if not connection.execute('SELECT 1 FROM sys.databases WHERE name=?', name).fetchone():
-                    connection.execute('CREATE DATABASE [' + name + ']')
+            with self._com_scope():
+                with self.connect(master=True, autocommit=True) as connection:
+                    if not connection.execute('SELECT 1 FROM sys.databases WHERE name=?', name).fetchone():
+                        connection.execute('CREATE DATABASE [' + name + ']')
         report('SQL: łączenie z bazą i rozpoczęcie transakcji.')
         with self.transaction() as cur:
             report('SQL: uzyskiwanie blokady schematu.')

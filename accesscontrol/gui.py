@@ -174,6 +174,16 @@ class MainWindow(W.QMainWindow):
         self.accounts.setMinimumWidth(300)
         self.accounts.currentIndexChanged.connect(self.switch_operator)
         top.addWidget(self.accounts)
+        top.addWidget(W.QLabel('Tryb urządzenia:'))
+        self.device_mode=choices([
+            ('Wyłączone','off'),
+            ('Recepcja — manipulator','controller'),
+            ('Recepcja — stacja','reception'),
+            ('Ochrona — manipulator','security_controller'),
+            ('Ochrona — stacja','security_station'),
+        ],self.config.get('device_role',self.config.get('intercom_mode','off')))
+        self.device_mode.currentIndexChanged.connect(self.sync_device_mode)
+        top.addWidget(self.device_mode)
         self.connection_label=W.QLabel('Brak połączenia z bazą')
         top.addWidget(self.connection_label)
         self.battery_label=W.QLabel('Bateria: —')
@@ -253,6 +263,19 @@ class MainWindow(W.QMainWindow):
     @C.Slot(str)
     def show_sql_stage(self,message):
         self.log(message,'technical')
+
+    def sync_device_mode(self,index):
+        if not hasattr(self,'lan_mode'):
+            return
+        value=self.device_mode.currentData()
+        if value in ('security_controller','security_station'):
+            value_for_lan='off'
+        else:
+            value_for_lan=value
+        with C.QSignalBlocker(self.lan_mode):
+            self.lan_mode.setCurrentIndex(self.lan_mode.findData(value_for_lan))
+        if hasattr(self,'config'):
+            self.config['device_role']=self.device_mode.currentData()
 
     def move_diagnostics_last(self):
         index=self.tabs.indexOf(self.diagnostics)
@@ -694,10 +717,12 @@ class MainWindow(W.QMainWindow):
         service_form.addRow(self.service_enabled);service_form.addRow(self.bell_visible);service_form.addRow(self.extended_alerts)
         service_form.addRow(button('Zapisz ustawienia serwisu i ochrony',self.save_service_options))
         body.addWidget(self.service_config_group)
-        self.lan_group=W.QGroupBox('Recepcja i interkom — dwa komputery LAN')
+        self.lan_group=W.QGroupBox('Tryb urządzenia i interkom — dwa komputery LAN')
         lan_form=W.QFormLayout(self.lan_group)
-        self.lan_mode=choices([('Wyłączone (lokalne demo)','off'),('Manipulator (komputer przy wejściu)','controller'),
-                               ('Komputer recepcji','reception')],self.config.get('intercom_mode','off'))
+        self.lan_mode=choices([('Wyłączone (lokalne demo)','off'),
+                               ('Recepcja — manipulator (komputer przy wejściu)','controller'),
+                               ('Recepcja — stacja (komputer recepcji)','reception')],self.config.get('intercom_mode','off'))
+        self.lan_mode.currentIndexChanged.connect(lambda _: self.sync_device_mode(self.lan_mode.currentIndex()))
         self.lan_host=W.QLineEdit(self.config.get('intercom_host',''))
         self.lan_host.setPlaceholderText('Automatyczne wykrywanie — pozostaw puste')
         self.lan_port=SpinBox();self.lan_port.setRange(1024,65535)
@@ -712,7 +737,7 @@ class MainWindow(W.QMainWindow):
         lan_form.addRow(self.echo_guard)
         lan_form.addRow(button('Zapisz i uruchom połączenie',self.start_reception_lan))
         lan_form.addRow(button('Rozłącz',self.stop_reception_lan))
-        self.lan_status=W.QLabel('Nie połączono. Wybierz role stanowisk i ten sam kod na obu komputerach.')
+        self.lan_status=W.QLabel('Nie połączono. Wybierz typ urządzenia: Recepcja — manipulator albo Recepcja — stacja.')
         self.lan_status.setWordWrap(True)
         lan_form.addRow(self.lan_status)
         body.addWidget(self.lan_group)
@@ -1198,7 +1223,8 @@ class MainWindow(W.QMainWindow):
         if self.demo_active:return  # No RAM-demo data are transmitted to real terminals.
         if 'settings.manage' not in self.permissions and self.db is not None:
             return
-        mode=self.lan_mode.currentData()
+        selected_mode=self.device_mode.currentData()
+        mode=selected_mode if selected_mode in ('controller','reception') else 'off'
         token=self.lan_token.text().strip()
         host=self.lan_host.text().strip()
         if mode=='reception' and not host and isinstance(self.db,ResilientDatabase):
@@ -1213,7 +1239,7 @@ class MainWindow(W.QMainWindow):
             warning(self,'Interkom LAN','Podaj ten sam kod parowania na obu komputerach (minimum 8 znaków). IP może pozostać puste.')
             return
         try:
-            cfg=dict(self.config,intercom_mode=mode,intercom_host=host,
+            cfg=dict(self.config,device_role=selected_mode,intercom_mode=mode,intercom_host=host,
                      intercom_port=self.lan_port.value(),intercom_token=token,
                      intercom_echo_guard=self.echo_guard.isChecked())
             self.persist_config(cfg)
@@ -1228,6 +1254,10 @@ class MainWindow(W.QMainWindow):
         self.reception_lan.stop()
         self.lan_status.setText('Rozłączono')
         self.config=dict(self.config,intercom_mode='off')
+        with C.QSignalBlocker(self.device_mode):
+            self.device_mode.setCurrentIndex(self.device_mode.findData('off'))
+        with C.QSignalBlocker(self.lan_mode):
+            self.lan_mode.setCurrentIndex(self.lan_mode.findData('off'))
         self.persist_config(self.config)
         self.apply_permissions()
         self.update_reception()

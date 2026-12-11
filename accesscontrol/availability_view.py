@@ -32,9 +32,13 @@ class AvailabilityView(W.QWidget):
         for i,(e,s,n) in enumerate(self.weekly):
             v=weekly.get(str(i),{});e.setChecked(v.get('enabled',True));s.setText(v.get('start','00:00'));n.setText(v.get('end','24:00'))
         self.load_holidays()
+    def _writable(self):
+        db=self.window.db
+        return bool(db and 'settings.manage' in self.window.permissions
+                    and (not hasattr(db,'online') or bool(db.online)))
     def refresh(self):
         w=self.window
-        if not w.db or w.busy or 'settings.manage' not in w.permissions or not getattr(w.db,'online',False):return
+        if not w.db or w.busy or not self._writable():return
         w.run(lambda:(w.db.availability_controllers(w.operator),w.db.availability_policies(w.operator)),self.show_data)
     def show_data(self,data):
         self.controllers,self.policies=data;selected=set(self.selected());self.targets.clear()
@@ -66,6 +70,28 @@ class AvailabilityView(W.QWidget):
     def _commit(self,targets,p):
         w=self.window
         if not targets:return warning(self,'Dostępność','Zaznacz co najmniej jeden manipulator.')
-        if not w.db or w.busy or not getattr(w.db,'online',False) or 'settings.manage' not in w.permissions:return
-        def work():w.db.save_availability(w.operator,targets,p);w.db.refresh_source(force=True);return w.db.availability_controllers(w.operator),w.db.availability_policies(w.operator)
-        w.run(work,lambda data:(self.show_data(data),w.log('Zapisano harmonogram manipulatora.','success')))
+        if not w.db or w.busy or not self._writable():
+            return warning(self,'Dostępność','Harmonogram można zapisać tylko przy aktywnym połączeniu SQL albo w trybie DEMO.')
+        def work():
+            w.db.save_availability(w.operator,targets,p)
+            return w.db.availability_controllers(w.operator),w.db.availability_policies(w.operator)
+        def done(data):
+            controllers,policies=data
+            expected=validate_policy(p) if p is not None else None
+            keys=[key(target) for target in targets]
+            actual_ok=True
+            for target in keys:
+                actual=policies.get(target)
+                if expected is None:
+                    actual_ok &= actual is None
+                else:
+                    try: actual_ok &= validate_policy(actual)==expected
+                    except (TypeError,ValueError): actual_ok=False
+            self.show_data((controllers,policies))
+            if not actual_ok:
+                message='SQL nie potwierdził zapisu harmonogramu — pozostawiono stan faktyczny bez komunikatu sukcesu.'
+                w.log(message,'error')
+                warning(self,'Dostępność',message)
+                return
+            w.log('Zapisano harmonogram manipulatora do SQL i odświeżono kopię lokalną.','success')
+        w.run(work,done)

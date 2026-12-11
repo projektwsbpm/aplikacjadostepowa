@@ -202,7 +202,14 @@ class AccessService:
                             border_rejected |= inspection.get('border_confirmed',False)
                             if obs['antispoof']['state']=='spoof' or (obs['antispoof']['state']!='live' and not progress):
                                 if pad_stop_at is None:
-                                    pad_stop_at=time.monotonic()+0.5
+                                    # Headless/service callers do not have a
+                                    # UI challenge to complete.  Finish the
+                                    # diagnostic quickly instead of repeatedly
+                                    # evaluating the native PAD model while a
+                                    # caller is waiting for one definitive
+                                    # result.  The GUI path passes ``progress``
+                                    # and keeps the longer smile challenge.
+                                    pad_stop_at=time.monotonic()+(0.25 if not progress else 0.5)
                         gate_obs=obs
                         if smile_seen and obs.get('antispoof',{}).get('state') not in ('live','spoof'):
                             gate_obs=dict(obs,antispoof=dict(obs['antispoof'],state='live'))
@@ -312,12 +319,15 @@ class AccessService:
             resolution='brak'
         else:
             enrollment_extract=getattr(self.engine,'extract_enrollment_details',None)
-            if enrollment_extract is None:
-                # Keep lightweight engine substitutes and older integrations
-                # compatible; only the real FaceEngine provides the tuned path.
-                count,embedding,boxes=self.engine.extract_details(frame)
-            else:
+            if enrollment_extract is not None:
                 count,embedding,boxes=enrollment_extract(frame)
+            else:
+                # Engines supplied by integrations/tests may expose only the
+                # original extract_details(frame) signature.  The enrollment
+                # path must remain compatible with those engines; the real
+                # engine exposes extract_enrollment_details for its tuned
+                # enrollment detector.
+                count,embedding,boxes=self.engine.extract_details(frame)
             resolution=f'{frame.shape[1]} × {frame.shape[0]}'
             import cv2
             grey=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)

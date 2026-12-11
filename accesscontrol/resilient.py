@@ -108,7 +108,14 @@ class ResilientDatabase:
 
     @staticmethod
     def _connection_error(exc):
-        return isinstance(exc,(pyodbc.Error,ConnectionError,TimeoutError))
+        if isinstance(exc,(pyodbc.Error,ConnectionError,TimeoutError)):
+            return True
+        # Database.connect wraps native ODBC errors with a safe, user-facing
+        # RuntimeError that includes the diagnostic-log path.  Keep it in the
+        # offline/retry path instead of treating a bad server/port as a fatal
+        # application exception.
+        return isinstance(exc,RuntimeError) and ('Nie można połączyć z SQL' in str(exc) or
+                                                   'SQL nie odpowiada' in str(exc))
 
     def refresh_source(self, force=False):
         with self.lock:
@@ -298,6 +305,13 @@ class ResilientDatabase:
     def zones(self):
         from .zones import ZONES
         return copy.deepcopy(self._snapshot().get('zones',[dict(id=z,name=name) for z,name in ZONES.items()]))
+
+    def save_availability(self, operator, controllers, policy):
+        """Persist the schedule through SQL and immediately refresh the cache."""
+        self._authorize(operator,'settings.manage')
+        if not self.online or self.simulate_db:
+            raise ConnectionError('Harmonogram wymaga aktywnego połączenia z SQL.')
+        return self._admin('save_availability',operator,controllers,policy)
 
     def people(self, operator):
         self._authorize(operator,'users.view')

@@ -62,7 +62,7 @@ def test_demo_switch_clears_previews_and_limits_visible_logs(tmp_path,monkeypatc
     window.apply_permissions()
     assert not window.service_banner.isHidden() and window.service_preview_timer.isActive()
     assert not window.tabs.isTabVisible(1) and not window.tabs.isTabVisible(2)
-    assert window.tabs.isTabVisible(3)
+    assert window.tabs.isTabVisible(window.diagnostics_index)
     window.log('Dane firmowe z logu administratora')
     window.show_health_event('database_offline','error')
     assert 'Dane firmowe' not in window.service_terminal.toPlainText()
@@ -77,5 +77,5 @@ def test_demo_switch_clears_previews_and_limits_visible_logs(tmp_path,monkeypatc
     assert window.security_view.attempt_table.item(0,3).text()=='Dopuszczono warunkowo'
     assert window.service_banner.isHidden() and window.service_preview.isHidden()
     assert not window.service_preview_timer.isActive()
-    assert window.tabs.isTabVisible(window.security_index) and not window.tabs.isTabVisible(3)
+    assert window.tabs.isTabVisible(window.security_index) and not window.tabs.isTabVisible(window.diagnostics_index)
     window.close()

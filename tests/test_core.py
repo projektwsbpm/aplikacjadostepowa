@@ -95,8 +95,9 @@ def test_gui_bootstrap_and_role_visibility(tmp_path,monkeypatch):
     monkeypatch.setattr(gui,'load_config',lambda:{})
     app=QApplication.instance() or QApplication([])
     window=gui.MainWindow()
-    assert [window.tabs.tabText(i) for i in range(4)]==[
-        '1 · Kontroler','2 · Zarządzanie','3 · Konfiguracja','4 · Diagnostyka']
+    assert [window.tabs.tabText(i) for i in range(5)]==[
+        '1 · Kontroler','2 · Zarządzanie','3 · Konfiguracja',
+        '4 · Harmonogram pracy manipulatora','5 · Diagnostyka']
     assert window.terminal.parentWidget() is window.diagnostics
     from PySide6 import QtCore as C, QtGui as G
     window.show()

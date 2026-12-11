@@ -51,6 +51,8 @@ def write_sql_diagnostic(config, stage, error=None, status='failure'):
 
 def sql_failure_reason(error):
     text=str(error).lower()
+    if any(code in text for code in ('08001','08004','08s01','hyt00','hyt01','10060','10061','11001')):
+        return 'serwer SQL jest niedostępny albo firewall blokuje port; sprawdź nazwę serwera, port i reguły zapory'
     if 'driver' in text and ('not found' in text or 'does not exist' in text): return 'brak zainstalowanego sterownika ODBC'
     if 'login failed' in text or 'password' in text or 'authentication' in text: return 'odrzucone logowanie lub niepoprawne dane uwierzytelniające'
     if 'certificate' in text or 'ssl' in text or 'tls' in text: return 'problem z certyfikatem/TLS'

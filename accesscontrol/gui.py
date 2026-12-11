@@ -134,6 +134,7 @@ class MainWindow(W.QMainWindow):
         self.session_started_at=datetime.now(timezone.utc).replace(tzinfo=None)
         self.boot_checks_done=False
         self.health_busy=False
+        self.last_sql_background_error=''
         self.health_due=0.0
         self.db=None
         self.service=None
@@ -197,13 +198,13 @@ class MainWindow(W.QMainWindow):
         self.reception_view.leave_mode.connect(self.stop_reception_lan)
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
         self.availability_view=AvailabilityView(self)
-        self.availability_index=self.tabs.addTab(self.availability_view,'Harmonogram pracy manipulatora')
+        self.availability_index=self.tabs.addTab(self.availability_view,'4 · Harmonogram pracy manipulatora')
         # Keep the bootstrap tab order stable for the setup screen. Once a
         # real/demo backend is active, diagnostics is moved to the end so the
         # schedule remains immediately before it.
         self.diagnostics_index=self.tabs.indexOf(self.diagnostics)
         self.tabs.removeTab(self.diagnostics_index)
-        self.diagnostics_index=self.tabs.insertTab(3,self.diagnostics,'4 · Diagnostyka')
+        self.diagnostics_index=self.tabs.insertTab(3,self.diagnostics,'5 · Diagnostyka')
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)
@@ -256,7 +257,7 @@ class MainWindow(W.QMainWindow):
             self.diagnostics_index=index
             return
         self.tabs.removeTab(index)
-        self.diagnostics_index=self.tabs.addTab(self.diagnostics,'4 · Diagnostyka')
+        self.diagnostics_index=self.tabs.addTab(self.diagnostics,'5 · Diagnostyka')
         self.security_index=self.tabs.indexOf(self.security_view)
         self.reception_index=self.tabs.indexOf(self.reception_view)
         self.availability_index=self.tabs.indexOf(self.availability_view)
@@ -369,10 +370,19 @@ class MainWindow(W.QMainWindow):
         self.health_busy=True
         self.health_due=time.monotonic()+10
         def work():
-            try: return db.health()
+            try: return db.health(),''
+            except Exception as exc: return False,error_text(exc)
             finally: self.health_busy=False
-        def done(online):
+        def done(result):
+            online,error=result
             self.connection_label.setText(('DEMO RAM' if online else 'DEMO RAM — symulacja offline') if self.demo_active else ('SQL online' if online else 'SQL offline — karta SD'))
+            if error:
+                if error!=self.last_sql_background_error:
+                    self.last_sql_background_error=error
+                    self.log('SQL: '+error,'error',service_event='sql_connection_failed')
+                    self.display('SQL offline\nsprawdź diagnostykę','#f87171')
+            else:
+                self.last_sql_background_error=''
             try:
                 status=db.card.status()
                 self.sd_status.setText(f"Karta SD: {status['percent']:.1f}% z {status['capacity']//(1024*1024)} MB | {db.card.root}")
@@ -886,7 +896,8 @@ class MainWindow(W.QMainWindow):
         self.config_group.setEnabled(allowed and not self.demo_active)
         self.demo_button.setEnabled(allowed and bootstrap and not self.booting and not self.demo_active)
         self.service_config_group.setEnabled(allowed and not bootstrap)
-        self.availability_view.setEnabled(allowed and not bootstrap and bool(getattr(self.db,'online',False)))
+        schedule_backend=bool(self.db and (not hasattr(self.db,'online') or self.db.online))
+        self.availability_view.setEnabled(allowed and not bootstrap and schedule_backend)
         self.doorbell_button.setVisible(bool(self.config.get('doorbell_visible',True)) and not self.service_console_active and not self.service_pin_prompt)
         self.camera_group.setEnabled(allowed)
         self.doorbell_group.setEnabled(allowed)
@@ -909,7 +920,9 @@ class MainWindow(W.QMainWindow):
         self.terminal.setVisible(not service_mode and (self.booting or bootstrap or 'diagnostics.view' in self.permissions))
         self.service_terminal.setVisible(service_mode)
         self.service_banner.setVisible(service_mode or self.service_console_active)
+        self.screen.set_compact(self.service_console_active)
         self.controller_hint.setText('ENTER — pokaż pierwszy błąd · 4 / 6 — poprzedni/następny · 2 — wyłącz moduł · 8 — napraw · 0 — wyjście' if self.service_console_active else 'Podaj PIN serwisowy' if self.service_pin_prompt else 'Kliknij manipulator, aby sprawdzić diagnostykę.' if service_mode else 'Symulowany kontroler ścienny')
+        self.controller_hint.setVisible(not self.service_console_active)
         self.connection_label.setVisible(not self.security_mode)
         self.battery_label.setVisible(not self.security_mode)
         self.mode_label.setVisible(not self.security_mode)

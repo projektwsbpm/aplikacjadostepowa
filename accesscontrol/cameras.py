@@ -71,6 +71,14 @@ class Camera:
             self.configuring=self._pending_settings is not None
 
     def _run(self):
+        com_initialized=False
+        if sys.platform=='win32':
+            try:
+                import comtypes
+                comtypes.CoInitialize()
+                com_initialized=True
+            except Exception:
+                pass
         while not self._stop.is_set():
             cap=None
             try:
@@ -130,6 +138,12 @@ class Camera:
                 if cap is not None:
                     cap.release()
             self._stop.wait(1.0)
+        if com_initialized:
+            try:
+                import comtypes
+                comtypes.CoUninitialize()
+            except Exception:
+                pass
 
     def snapshot(self, timeout=3, *, copy_frame=True):
         """Return the latest published frame. A borrowed frame must be treated as read-only."""

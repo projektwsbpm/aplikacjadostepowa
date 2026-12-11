@@ -16,6 +16,9 @@ if __name__ == '__main__':
         if '--maintenance-smoke-test' in sys.argv:
             from accesscontrol.maintenance import smoke_test
             smoke_test()
+        elif '--sql-diagnostics-smoke-test' in sys.argv:
+            from accesscontrol.database import write_sql_diagnostic
+            write_sql_diagnostic({},'packaged-startup',status='smoke-test')
         else:
             from accesscontrol.gui import main
             raise SystemExit(main())

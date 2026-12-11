@@ -6,15 +6,15 @@ python -m pip install -r requirements.txt pyinstaller==6.12.0
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 python download_models.py
 if ($LASTEXITCODE -ne 0) { throw 'Model download or verification failed' }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --collect-data cv2 --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --collect-data cv2 --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessMonitor --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows monitor.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessMonitor --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Monitor build failed' }
 # Windows Defender and some endpoint products are less suspicious of an onedir
 # distribution than a self-extracting onefile executable.
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessControl-Directory --collect-data cv2 --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessControl-Directory --collect-data cv2 --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Windows onedir build failed' }
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessMonitor-Directory --add-data 'sql;sql' --add-data 'assets;assets' --hidden-import keyring.backends.Windows monitor.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessMonitor-Directory --collect-all pyodbc --hidden-import pyodbc --add-data 'sql;sql' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Windows monitor onedir build failed' }
 # Verify the shipped PAD model executes with the pinned OpenCV runtime.
 python -c "from accesscontrol.antispoof import AntiSpoofEngine; import numpy as np; e=AntiSpoofEngine('models/MiniFASNetV2.onnx'); print(e.evaluate(np.zeros((160,160,3),dtype=np.uint8),(40,40,60,60),0.8))"
@@ -37,6 +37,11 @@ if ($smokeProcess.ExitCode -ne 0) { throw 'Packaged application startup failed' 
 $monitorSmoke = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessMonitor.exe') -ArgumentList '--smoke-test' -PassThru
 if (-not $monitorSmoke.WaitForExit(45000)) { $monitorSmoke.Kill(); throw 'Monitor startup timed out' }
 if ($monitorSmoke.ExitCode -ne 0) { throw 'Monitor startup failed' }
+# Exercise the same SQL helper import from the directory build.  The onefile
+# smoke test alone does not catch a missing pyodbc collection in onedir.
+$directorySmoke = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist/FaceAccessControl-Directory/FaceAccessControl-Directory.exe') -ArgumentList '--sql-diagnostics-smoke-test' -PassThru
+if (-not $directorySmoke.WaitForExit(45000)) { $directorySmoke.Kill(); throw 'Directory SQL helper startup timed out' }
+if ($directorySmoke.ExitCode -ne 0) { throw 'Directory SQL helper startup failed' }
 Remove-Item Env:QT_QPA_PLATFORM
 New-Item -ItemType Directory -Force dist/models | Out-Null
 Copy-Item models/* dist/models/ -Force

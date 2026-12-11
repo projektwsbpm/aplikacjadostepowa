@@ -40,7 +40,15 @@ class ReceptionLAN(C.QObject):
         if mode=='off': return
         self.epoch=uuid.uuid4().hex
         epoch=self.epoch
-        self.link=IntercomLink(mode,host,port,token,lambda kind,value:self.incoming.emit(epoch,kind,value))
+        def notify(kind,value):
+            if epoch!=self.epoch:
+                return
+            try:
+                self.incoming.emit(epoch,kind,value)
+            except RuntimeError as exc:
+                if 'deleted' not in str(exc).lower():
+                    raise
+        self.link=IntercomLink(mode,host,port,token,notify)
         self.link.start()
 
     def stop(self):

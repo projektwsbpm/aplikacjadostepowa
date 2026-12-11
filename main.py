@@ -20,6 +20,9 @@ if __name__ == '__main__':
             from accesscontrol.database import write_sql_diagnostic
             write_sql_diagnostic({},'packaged-startup',status='smoke-test')
         else:
+            if sys.platform=='win32':
+                # Load the DirectShow COM bindings before starting workers.
+                import comtypes
             from accesscontrol.gui import main
             raise SystemExit(main())
     except Exception:

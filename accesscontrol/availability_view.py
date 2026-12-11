@@ -8,6 +8,7 @@ import copy
 class AvailabilityView(W.QWidget):
     def __init__(self,window):
         super().__init__();self.window=window;self.policies={};self.controllers=[];self.holiday_data={}
+        self.loaded_backend=None
         root=W.QVBoxLayout(self);root.addWidget(W.QLabel('Harmonogram manipulatora — stały tygodniowy + wyjątki świąteczne'))
         note=W.QLabel('Godziny tygodniowe obowiązują bezterminowo. Święta są osobnym kalendarzem wyjątków dla wybranego roku.');note.setWordWrap(True);root.addWidget(note)
         row=W.QHBoxLayout();self.targets=W.QListWidget();self.targets.setSelectionMode(W.QAbstractItemView.MultiSelection);self.targets.setMaximumHeight(120);row.addWidget(self.targets,1)
@@ -39,7 +40,25 @@ class AvailabilityView(W.QWidget):
     def refresh(self):
         w=self.window
         if not w.db or w.busy or not self._writable():return
-        w.run(lambda:(w.db.availability_controllers(w.operator),w.db.availability_policies(w.operator)),self.show_data)
+        db,operator=w.db,w.operator
+        def loaded(data):
+            self.show_data(data)
+            if self.loaded_backend is db:
+                return
+            controller_id=w.config.get('controller_id')
+            local=key(controller_id) if controller_id else None
+            if local in self.policies:
+                for index in range(self.targets.count()):
+                    item=self.targets.item(index)
+                    if item.data(C.Qt.UserRole)==local:
+                        self.all.setChecked(False)
+                        self.targets.clearSelection()
+                        item.setSelected(True)
+                        break
+            if len(self.selected())==1:
+                self.load_selected()
+            self.loaded_backend=db
+        w.run(lambda:(db.availability_controllers(operator),db.availability_policies(operator)),loaded)
     def show_data(self,data):
         self.controllers,self.policies=data;selected=set(self.selected());self.targets.clear()
         for row in self.controllers:
@@ -102,7 +121,10 @@ class AvailabilityView(W.QWidget):
                 w.log(message,'error')
                 warning(self,'Dostępność',message)
                 return
-            w.log('Zapisano harmonogram manipulatora do SQL i odświeżono kopię lokalną.','success')
+            backend='DEMO (tylko do zamknięcia aplikacji)' if w.demo_active else 'SQL'
+            action='Usunięto regułę harmonogramu' if p is None else 'Harmonogram zapisany'
+            message=f'{action}. Potwierdzono odczytem z {backend}.'
+            w.log(message,'success')
             self.summary.setStyleSheet('color:#4ade80;font-weight:700;')
-            self.summary.setText('Harmonogram zapisany — SQL potwierdził zapis i odświeżenie danych.')
+            self.summary.setText(message)
         w.run(work,done)

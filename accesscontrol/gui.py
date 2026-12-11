@@ -170,15 +170,12 @@ class MainWindow(W.QMainWindow):
         central=W.QWidget()
         root=W.QVBoxLayout(central)
         top=W.QHBoxLayout()
-        self.operator_label=W.QLabel('Operator (wewnętrzny):')
-        self.operator_label.hide()
+        self.operator_label=W.QLabel('Operator / tryb:')
         top.addWidget(self.operator_label)
         self.accounts=ComboBox()
         self.accounts.setMinimumWidth(300)
-        self.accounts.hide()
         self.accounts.currentIndexChanged.connect(self.switch_operator)
         top.addWidget(self.accounts)
-        top.addWidget(W.QLabel('Tryb urządzenia:'))
         self.device_mode=choices([
             ('Wyłączone','off'),
             ('Recepcja — stanowisko','reception'),
@@ -187,7 +184,7 @@ class MainWindow(W.QMainWindow):
             ('Ochrona — manipulator','security_controller'),
         ],self.config.get('device_role',self.config.get('intercom_mode','off')))
         self.device_mode.currentIndexChanged.connect(lambda index:self.sync_device_mode(index,source='top'))
-        top.addWidget(self.device_mode)
+        self.device_mode.hide()
         self.connection_label=W.QLabel('Brak połączenia z bazą')
         top.addWidget(self.connection_label)
         self.battery_label=W.QLabel('Bateria: —')
@@ -490,7 +487,14 @@ class MainWindow(W.QMainWindow):
 
     @property
     def operator(self):
-        return self.accounts.currentData()
+        selection=self.accounts.currentData()
+        return selection[0] if isinstance(selection,tuple) else selection
+
+    @property
+    def reception_panel_mode(self):
+        return ('reception.control' in self.permissions and not self.administrator_mode
+                and not self.security_mode and not self.service_mode
+                and self.config.get('device_role')!='controller')
 
     def run(self,work,success=None,exclusive=True):
         if exclusive and self.busy:
@@ -969,11 +973,9 @@ class MainWindow(W.QMainWindow):
         # Operator roles select the station view. LAN mode only controls the
         # transport, so a Reception/Security operator must not fall back to
         # the wall-controller screen just because LAN is disconnected.
-        reception_only=('reception.control' in self.permissions
-                        and not self.administrator_mode
-                        and not self.security_mode
-                        and not service_mode
-                        and self.config.get('device_role',self.config.get('intercom_mode')) in ('reception','reception_station'))
+        reception_only=self.reception_panel_mode
+        reception_controller=('reception.control' in self.permissions and not self.administrator_mode
+                              and not restricted and self.config.get('device_role')=='controller')
         security_only=self.security_mode and not service_mode
         if reception_only:
             for index in range(self.tabs.count()):
@@ -985,6 +987,14 @@ class MainWindow(W.QMainWindow):
                 self.tabs.setTabVisible(index,index==self.security_index)
                 self.tabs.setTabEnabled(index,index==self.security_index)
             self.tabs.setCurrentIndex(self.security_index)
+        elif reception_controller:
+            for index in range(self.tabs.count()):
+                self.tabs.setTabVisible(index,index==0)
+                self.tabs.setTabEnabled(index,index==0)
+            self.tabs.setCurrentIndex(0)
+        else:
+            self.tabs.setTabVisible(0,True)
+            self.tabs.setTabEnabled(0,True)
         self.update_reception()
         current=self.tabs.currentIndex()
         if current<0 or not self.tabs.isTabVisible(current) or not self.tabs.isTabEnabled(current):
@@ -1002,7 +1012,7 @@ class MainWindow(W.QMainWindow):
         # Leave the schedule controls clickable while SQL is offline so the
         # user receives a truthful reason in the log instead of a dead button.
         self.availability_view.setEnabled(allowed and not bootstrap)
-        self.doorbell_button.setVisible(bool(self.config.get('doorbell_visible',True)) and not self.service_console_active and not self.service_pin_prompt)
+        self.doorbell_button.setVisible((reception_controller or bool(self.config.get('doorbell_visible',True))) and not self.service_console_active and not self.service_pin_prompt)
         self.camera_group.setEnabled(allowed)
         self.doorbell_group.setEnabled(allowed)
         self.lan_group.setEnabled(allowed and not self.demo_active)
@@ -1339,8 +1349,7 @@ class MainWindow(W.QMainWindow):
         self.reception_lan.pump()
         self.reception_view.set_reception_mode(self.reception_lan.mode=='reception')
         state=self.reception_lan.state()
-        visible=('reception.control' in self.permissions and not self.administrator_mode and not self.security_mode
-                 and self.config.get('device_role',self.config.get('intercom_mode')) in ('reception','reception_station'))
+        visible=self.reception_panel_mode
         self.tabs.setTabVisible(self.reception_index,visible)
         self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
@@ -1379,7 +1388,7 @@ class MainWindow(W.QMainWindow):
         self.run(lambda:db.reception_action(op,call_id,action),done)
 
     def ring_doorbell(self):
-        if not self.config.get('doorbell_visible',True) or self.service_console_active or self.service_pin_prompt:return
+        if self.doorbell_button.isHidden() or self.service_console_active or self.service_pin_prompt:return
         path=self.config.get('doorbell_sound_path','')
         session=self.reception_lan.peer_bell_session
         epoch=self.reception_lan.epoch
@@ -1430,7 +1439,7 @@ class MainWindow(W.QMainWindow):
             report('SQL: odczyt danych i sprawdzenie magazynu lokalnego.')
             db.health()
             if not db.online:
-                raise RuntimeError(db.last_health_error or 'SQL nie odpowiada. Sprawdź serwer, port i firewall.')
+                raise RuntimeError(db.last_health_error or 'SQL: połączenie nie zostało ustanowione. Sprawdź sql-connection.log.')
             db.settings()
             return db
         def done(database):
@@ -1462,6 +1471,7 @@ class MainWindow(W.QMainWindow):
             return
         db=self.db
         selected=self.operator
+        selection=self.accounts.currentData()
         def work():
             operators=db.operators()
             op=selected if any(o['id']==selected for o in operators) else (operators[0]['id'] if operators else None)
@@ -1488,7 +1498,12 @@ class MainWindow(W.QMainWindow):
             self.accounts.clear()
             for op in self.operator_list:
                 self.accounts.addItem(f"{op['display_name']} — {label(op['role_name'])}",op['id'])
-            self.accounts.setCurrentIndex(self.accounts.findData(data['op']))
+                if op['role_name']=='Reception':
+                    self.accounts.addItem(f"{op['display_name']} — Recepcja · symulator",(op['id'],'reception'))
+                    self.accounts.addItem(f"{op['display_name']} — Recepcja · manipulator",(op['id'],'controller'))
+            selected_index=next((i for i in range(self.accounts.count())
+                                 if self.accounts.itemData(i)==selection),-1) if selected==data['op'] else -1
+            self.accounts.setCurrentIndex(selected_index if selected_index>=0 else self.accounts.findData(data['op']))
             self.accounts.blockSignals(False)
             for key,field in self.setting_fields.items():
                 field.setValue(self.settings.get(key,DEFAULT_SETTINGS[key]))
@@ -1519,6 +1534,11 @@ class MainWindow(W.QMainWindow):
         self.run(work,done)
 
     def switch_operator(self):
+        selection=self.accounts.currentData()
+        mode=selection[1] if isinstance(selection,tuple) else 'off'
+        self.config['device_role']=mode
+        with C.QSignalBlocker(self.device_mode):
+            self.device_mode.setCurrentIndex(self.device_mode.findData(mode))
         self.permissions=set()
         self.reception_lan.operator_changed()
         self.reception_lan.audio.stop()

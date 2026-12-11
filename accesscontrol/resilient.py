@@ -130,8 +130,10 @@ class ResilientDatabase:
                     snapshot=self.sql.offline_snapshot()
                 except Exception as exc:
                     if not self._connection_error(exc): raise
+                    self.last_health_error=str(exc)
                     self._down()
                 else:
+                    self.last_health_error=''
                     self.online=True
                     self._state('database_offline',False)
                     self.cache=snapshot
@@ -253,7 +255,7 @@ class ResilientDatabase:
                 if self.online:
                     self.sql.heartbeat(self.config['controller_id'],self.config.get('controller_name','Manipulator'),bool(self.config.get('simulate_controller_offline')),local_ipv4())
             except Exception as exc:
-                self.last_health_error=str(exc)
+                self.last_health_error=self.last_health_error or str(exc)
                 if self._connection_error(exc): self._down()
                 elif isinstance(exc,OSError):
                     # Background health checks report once in diagnostics, not

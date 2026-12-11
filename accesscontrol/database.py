@@ -1,6 +1,7 @@
 """SQL Server persistence and authorization. Every write uses a transaction."""
 import json
 import base64
+import ctypes
 from datetime import datetime
 import re
 import sys
@@ -53,6 +54,8 @@ def write_sql_diagnostic(config, stage, error=None, status='failure'):
 
 def sql_failure_reason(error):
     text=str(error).lower()
+    if '18456' in text or 'login failed' in text:
+        return 'SQL Server odrzucił logowanie. Dokładny powód odmowy (State i Reason) jest w logu SQL Server'
     if any(code in text for code in ('08001','08004','08s01','hyt00','hyt01','10060','10061','11001')):
         return 'serwer SQL jest niedostępny albo firewall blokuje port; sprawdź nazwę serwera, port i reguły zapory'
     if 'driver' in text and ('not found' in text or 'does not exist' in text): return 'brak zainstalowanego sterownika ODBC'
@@ -79,21 +82,13 @@ class Database:
         """
         initialized=False
         if sys.platform=='win32':
-            try:
-                import comtypes
-                comtypes.CoInitialize()
-                initialized=True
-            except Exception:
-                pass
+            ole32=ctypes.windll.ole32
+            initialized=ole32.CoInitializeEx(None,0)>=0
         try:
             yield
         finally:
             if initialized:
-                try:
-                    import comtypes
-                    comtypes.CoUninitialize()
-                except Exception:
-                    pass
+                ole32.CoUninitialize()
 
     def connect(self, master=False, autocommit=False):
         cfg = self.config
@@ -111,6 +106,10 @@ class Database:
                                         timeout=5, autocommit=autocommit)
         except Exception as exc:
             path=write_sql_diagnostic(cfg,stage,exc)
+            if 'login failed for user' in str(exc).lower():
+                username=cfg.get('username') if not cfg.get('integrated',True) else None
+                account=f' użytkownika „{username}”' if username else ''
+                raise RuntimeError(f'Nie można połączyć z SQL. Serwer odrzucił logowanie{account}.') from exc
             reason=sql_failure_reason(exc)
             raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
         connection.timeout = 10

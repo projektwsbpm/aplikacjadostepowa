@@ -372,13 +372,19 @@ def test_custom_zone_membership_is_enforced_offline(tmp_path):
     assert not db.ring_reception()
 
 
-def test_legacy_duplicate_reception_controllers_disable_reception(tmp_path):
-    sql=SQL();sql.data['controller_zones'].append(dict(controller_id=str(uuid.uuid4()),zone_id=1))
-    card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
-    db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
-    db.health()
-    assert not db.reception_state()['enabled']
-    assert not db.ring_reception()
+def test_each_reception_controller_can_ring(tmp_path):
+    second=str(uuid.uuid4())
+    sql=SQL()
+    sql.data['controller_zones'].append(dict(controller_id=second,zone_id=1))
+    calls=[]
+    for index,controller_id in enumerate((DEFAULT_CONTROLLER,second)):
+        card=VirtualSD(tmp_path/str(index),'test',key=Fernet.generate_key())
+        db=ResilientDatabase(sql,{'controller_id':controller_id},card=card)
+        db.health()
+        assert db.reception_state()['enabled']
+        assert db.ring_reception()
+        calls.append(db.reception_state()['call']['id'])
+    assert calls[0]!=calls[1]
 
 
 def test_unknown_custom_zone_blocks_access(tmp_path):

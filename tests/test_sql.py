@@ -79,7 +79,9 @@ def test_sql_end_to_end(tmp_path):
         assert custom>3 and any(z['id']==custom for z in db.zones())
         with pytest.raises(ValueError):db.create_zone(admin,'  magazyn testowy  ')
         second=str(uuid.uuid4());db.heartbeat(second,'Second controller')
-        with pytest.raises(ValueError,match='już przypisana'):db.save_controller_zone(admin,second,1)
+        db.save_controller_zone(admin,second,1)
+        assigned={str(c['controller_id']).lower() for c in db.controllers(admin) if c['zone_id']==1}
+        assert {controller_id,second}<=assigned
         db.save_controller_zone(admin,second,custom)
         db.save_user_zones(admin,person,[1,custom])
         assert next(c for c in db.controllers(admin) if str(c['controller_id']).lower()==second)['zone_id']==custom

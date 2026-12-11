@@ -382,10 +382,6 @@ class Database:
             controller=cur.execute('SELECT c.name,z.zone_id FROM dbo.controller_heartbeats c LEFT JOIN dbo.controller_zones z ON z.controller_id=c.controller_id WHERE c.controller_id=?',controller_id).fetchone()
             if not controller or (zone_id is not None and not cur.execute('SELECT 1 FROM dbo.access_zones WHERE id=?',zone_id).fetchone()):
                 raise ValueError('Wybierz zarejestrowany manipulator i strefę.')
-            if zone_id==1:
-                other=cur.execute('SELECT controller_id FROM dbo.controller_zones WHERE zone_id=1 AND controller_id<>?',controller_id).fetchone()
-                if other:
-                    raise ValueError('Strefa 1 — Recepcja jest już przypisana do innego manipulatora. Najpierw zmień jego strefę lub usuń przypisanie.')
             if zone_id is None:
                 cur.execute('DELETE dbo.controller_zones WHERE controller_id=?',controller_id)
             else:
@@ -979,9 +975,14 @@ class Database:
                 ORDER BY h.last_seen_at DESC''').fetchone()
             return row[0] if row else None
 
-    def reception_peer(self, endpoint_id, mode, address, port, pairing):
+    def reception_peer(self, endpoint_id, mode, address, port, pairing, controller_id=None):
         with self.transaction() as cur:
             self.lock(cur,'FaceAccessControl.IntercomEndpoints')
+            if mode=='controller' and controller_id:
+                self.lock(cur,'FaceAccessControl.Credentials')
+                cur.execute("""UPDATE dbo.controller_zones SET zone_id=1 WHERE controller_id=?;
+                    IF @@ROWCOUNT=0 INSERT dbo.controller_zones(controller_id,zone_id) VALUES (?,1)""",
+                    controller_id,controller_id)
             cur.execute("""IF OBJECT_ID('dbo.intercom_endpoints','U') IS NULL
                 CREATE TABLE dbo.intercom_endpoints (
                     endpoint_id uniqueidentifier PRIMARY KEY, mode varchar(10) NOT NULL,
@@ -990,11 +991,11 @@ class Database:
             cur.execute("""DELETE dbo.intercom_endpoints WHERE seen_at<DATEADD(second,-30,SYSUTCDATETIME()) OR endpoint_id=?;
                 INSERT dbo.intercom_endpoints VALUES (?,?,?,?,?,SYSUTCDATETIME())""",
                 endpoint_id,endpoint_id,mode,address,port,pairing)
-            row=cur.execute("""SELECT TOP(1) ip_address,port FROM dbo.intercom_endpoints
+            peers=cur.execute("""SELECT ip_address,port FROM dbo.intercom_endpoints
                 WHERE mode=? AND pairing=? AND endpoint_id<>?
                 ORDER BY seen_at DESC,endpoint_id""",
-                'controller' if mode=='reception' else 'reception',pairing,endpoint_id).fetchone()
-            return (row[0],int(row[1])) if row else None
+                'controller' if mode=='reception' else 'reception',pairing,endpoint_id)
+            return list(dict.fromkeys((ip,int(port)) for ip,port in peers))
 
     def check_controller_heartbeats(self):
         with self.transaction() as cur:

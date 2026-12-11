@@ -142,6 +142,8 @@ class MainWindow(W.QMainWindow):
         self.intercom_peer_due=0.0
         self.intercom_peer_busy=False
         self.intercom_target=None
+        self.reception_peers={}
+        self.active_reception_link=None
         self.db=None
         self.service=None
         self.permissions=set()
@@ -1017,6 +1019,11 @@ class MainWindow(W.QMainWindow):
         # Leave the schedule controls clickable while SQL is offline so the
         # user receives a truthful reason in the log instead of a dead button.
         self.availability_view.setEnabled(allowed and not bootstrap)
+        bell_layout=self.doorbell_button.parentWidget().layout()
+        bell_anchor=self.pin_panel if reception_controller else self.controller_hint
+        if bell_layout.indexOf(self.doorbell_button)+1!=bell_layout.indexOf(bell_anchor):
+            bell_layout.removeWidget(self.doorbell_button)
+            bell_layout.insertWidget(bell_layout.indexOf(bell_anchor),self.doorbell_button,0,C.Qt.AlignHCenter)
         self.doorbell_button.setVisible((reception_controller or bool(self.config.get('doorbell_visible',True))) and not self.service_console_active and not self.service_pin_prompt)
         self.camera_group.setEnabled(allowed)
         self.doorbell_group.setEnabled(allowed)
@@ -1345,20 +1352,27 @@ class MainWindow(W.QMainWindow):
 
     def update_reception(self):
         self.reception_lan.pump()
+        for peer in self.reception_peers.values():
+            peer.pump()
+        links=[self.reception_lan,*self.reception_peers.values()]
+        incoming=[link for link in links if link.mode=='reception' and link.state()['call']]
+        if self.active_reception_link not in incoming:
+            self.active_reception_link=next(iter(incoming),None)
+        active=self.active_reception_link or self.reception_lan
         self.reception_view.set_reception_mode(self.reception_lan.mode=='reception')
-        state=self.reception_lan.state()
+        state=active.state()
         visible=self.reception_panel_mode
         self.tabs.setTabVisible(self.reception_index,visible)
         self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
         self.tabs.setTabText(self.reception_index,'Recepcja • Dzwonek' if call else 'Recepcja')
         pending=bool(self.service and (self.service.pending or self.service.active_attempt))
-        self.reception_view.set_call(call,visible and not self.busy and not pending and not self.reception_lan.awaiting)
+        self.reception_view.set_call(call,visible and not self.busy and not pending and not active.awaiting)
         if visible and not call and not self.demo_active and self.config.get('device_role')=='reception':
             status=self.lan_status.text()
             if status:
                 self.reception_view.status.setText(self.reception_view.status.text()+'\n'+status)
-        if call and self.tabs.currentIndex()==self.reception_index and self.service and self.reception_lan.mode!='reception':
+        if call and self.tabs.currentIndex()==self.reception_index and self.service and active.mode!='reception':
             snapshots=self.service.snapshots(self.settings,copy_frame=False)
             usable=next((s for s in snapshots if s['frame'] is not None),None)
             self.reception_view.preview.render([usable] if usable else [])
@@ -1369,6 +1383,8 @@ class MainWindow(W.QMainWindow):
         if self.demo_active:
             return
         mode=self.config.get('device_role')
+        if mode!='reception' or self.lan_host.text().strip():
+            self.sync_reception_peers((), '')
         if mode not in ('controller','reception'):
             if self.intercom_target is not None:
                 self.reception_lan.stop()
@@ -1414,23 +1430,34 @@ class MainWindow(W.QMainWindow):
             if error:
                 self.lan_status.setText('Interkom — wykrywanie przez SQL: '+error)
             elif mode=='reception' and not self.lan_host.text().strip():
-                if peer:
-                    start(*peer)
-                else:
-                    if self.intercom_target is not None:
-                        self.reception_lan.stop()
-                        self.intercom_target=None
+                if self.intercom_target is not None:
+                    self.reception_lan.stop()
+                    self.intercom_target=None
+                self.sync_reception_peers(peer or (),token)
+                if not peer:
                     self.lan_status.setText('Oczekiwanie na manipulator recepcji zgłoszony w SQL…')
         self.run(work,done,exclusive=False)
 
+    def sync_reception_peers(self, endpoints, token):
+        desired={(host,port,token) for host,port in endpoints}
+        for key in self.reception_peers.keys()-desired:
+            peer=self.reception_peers.pop(key)
+            peer.stop()
+            peer.deleteLater()
+        for key in desired-self.reception_peers.keys():
+            peer=ReceptionLAN(self)
+            self.reception_peers[key]=peer
+            peer.start('reception',*key)
+
     def reception_action(self,action):
         if self.administrator_mode:return
-        if action=='intercom' and not (self.reception_lan.link and self.reception_lan.link.connected):
+        active=self.active_reception_link or self.reception_lan
+        if action=='intercom' and not (active.link and active.link.connected):
             warning(self,'Interkom','Najpierw połącz dwa komputery w konfiguracji interkomu LAN.')
             return
-        if self.reception_lan.mode=='reception':
+        if active.mode=='reception':
             if 'reception.control' in self.permissions:
-                self.reception_lan.action(action)
+                active.action(action)
             return
         if self.busy or not isinstance(self.db,ResilientDatabase):
             return
@@ -2209,6 +2236,7 @@ class MainWindow(W.QMainWindow):
             return
         if self.service_console_active or self.service_pin_prompt:self.exit_service_console()
         W.QApplication.instance().removeEventFilter(self)
+        self.sync_reception_peers((),'')
         self.reception_lan.stop()
         if self.service:
             self.service.stop_cameras()

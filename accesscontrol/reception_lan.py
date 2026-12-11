@@ -129,6 +129,8 @@ class ReceptionLAN(C.QObject):
         elif kind=='audio':
             if self.audio.active: self.audio.receive(value)
         elif kind=='video' and self.mode=='reception':
+            if getattr(w,'active_reception_link',None) is not self:
+                return
             if 'reception.control' not in w.permissions or not self.state().get('call'): return
             image=G.QImage.fromData(value,'JPEG')
             if not image.isNull():

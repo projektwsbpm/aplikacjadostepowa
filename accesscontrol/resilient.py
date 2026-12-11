@@ -453,12 +453,20 @@ class ResilientDatabase:
 
     def reception_state(self):
         # Read snapshots without waiting for a worker's SQL/SD lock on the GUI thread.
-        enabled=(self._controller_zone(self.cache)==1 and
-                 sum(row['zone_id']==1 for row in (self.cache or {}).get('controller_zones',[]))==1)
+        enabled=self._controller_zone(self.cache)==1
         call=self.reception_call
         if not enabled or (call and call.get('expires') is not None and time.monotonic()>=call['expires']):
             call=None
         return dict(enabled=enabled,call=dict(call) if call else None)
+
+    def reception_peer(self, endpoint_id, mode, address, port, pairing):
+        with self.lock:
+            assign=mode=='controller' and self._controller_zone(self.cache)!=1
+            controller_id=self.config['controller_id'] if assign else None
+            peers=self._admin('reception_peer',endpoint_id,mode,address,port,pairing,controller_id)
+            if assign:
+                self.refresh_source(force=True)
+            return peers
 
     def ring_reception(self):
         with self.lock:
@@ -477,7 +485,7 @@ class ResilientDatabase:
             state=self.reception_state()
             call=state['call']
             if not state['enabled'] or not call or call['id']!=call_id:
-                raise ValueError('Wywołanie recepcji wygasło lub manipulator nie jest jedynym przypisanym do strefy 1 — Recepcja.')
+                raise ValueError('Wywołanie wygasło lub manipulator nie jest przypisany do strefy 1 — Recepcja.')
             if action not in ('intercom','end','open','security'):
                 raise ValueError('Nieprawidłowa czynność recepcji.')
             if action=='open' and not available(self._snapshot().get('availability',{}),self.config.get('controller_id')):

@@ -276,6 +276,11 @@ class MainWindow(W.QMainWindow):
             if self.db:
                 self.settings=dict(self.db.cache['settings'])
                 self.connection_label.setText('SQL online' if self.db.online else 'SQL offline — karta SD')
+            elif result.get('sql_error'):
+                error=result['sql_error']
+                self.connection_label.setText('SQL offline — brak połączenia')
+                self.display('SQL: brak połączenia\n'+error,'#f87171')
+                self.log('SQL: '+error,'error',service_event='sql_connection_failed')
             for combo in (self.camera_a,self.camera_b):
                 combo.clear()
                 for device in self.devices: combo.addItem(device['name'],device['identifier'])
@@ -373,7 +378,9 @@ class MainWindow(W.QMainWindow):
         self.health_busy=True
         self.health_due=time.monotonic()+10
         def work():
-            try: return db.health(),''
+            try:
+                online=db.health()
+                return online,getattr(db,'last_health_error','')
             except Exception as exc: return False,error_text(exc)
             finally: self.health_busy=False
         def done(result):
@@ -1318,6 +1325,8 @@ class MainWindow(W.QMainWindow):
             db=ResilientDatabase(sql,cfg,self.bus.health_event.emit)
             report('SQL: odczyt danych i sprawdzenie magazynu lokalnego.')
             db.health()
+            if not db.online:
+                raise RuntimeError(db.last_health_error or 'SQL nie odpowiada. Sprawdź serwer, port i firewall.')
             db.settings()
             return db
         def done(database):

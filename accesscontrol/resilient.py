@@ -59,6 +59,7 @@ class ResilientDatabase:
         self.capture_security_photo=None
         self.notify=notify or (lambda *args:None)
         self.online=False
+        self.last_health_error=''
         self.cache=None
         self.attempts={}
         self.reception_call=None
@@ -239,11 +240,13 @@ class ResilientDatabase:
 
     def health(self):
         with self.lock:
+            self.last_health_error=''
             try:
                 self.refresh_source(force=True)
                 if self.online:
                     self.sql.heartbeat(self.config['controller_id'],self.config.get('controller_name','Manipulator'),bool(self.config.get('simulate_controller_offline')),local_ipv4())
             except Exception as exc:
+                self.last_health_error=str(exc)
                 if self._connection_error(exc): self._down()
                 elif isinstance(exc,OSError):
                     # Background health checks report once in diagnostics, not

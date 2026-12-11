@@ -14,6 +14,7 @@ def boot_system(config, password, report):
     report('Zasilanie: '+('podstawowe' if power is True else 'awaryjne — bateria' if power is False else 'stan niedostępny'),'info')
     db=None
     service=None
+    sql_error=None
     devices=[]
     if config.get('server') and config.get('database'):
         report('BOOT: sprawdzanie SQL i szyfrowanej karty SD…','technical')
@@ -25,11 +26,13 @@ def boot_system(config, password, report):
             status=db.card.check_write()
             report(f"Karta SD: zapis sprawny, zajętość {status['percent']:.1f}%.",'success')
         except Exception as exc:
+            sql_error=str(exc)
             report('Magazyn danych: '+str(exc),'error')
         if db.cache is not None:
             service=AccessService(db,config)
     else:
-        report('SQL: brak konfiguracji. Uzupełnij serwer i bazę w zakładce Konfiguracja.','error')
+        sql_error='Brak konfiguracji SQL. Uzupełnij serwer i bazę w zakładce Konfiguracja.'
+        report('SQL: '+sql_error,'error')
     report('BOOT: wykrywanie kamer…','technical')
     try:
         devices=detect_devices()
@@ -89,4 +92,5 @@ def boot_system(config, password, report):
             report('BOOT: sprawdzanie kamer: Nie wykryto','warning')
     except Exception as exc:
         report('Modele niedostępne: '+str(exc),'error')
-    return dict(db=db if service else None,service=service,devices=devices,models_ok=models_ok)
+    return dict(db=db if service else None,service=service,devices=devices,models_ok=models_ok,
+                sql_error=sql_error)

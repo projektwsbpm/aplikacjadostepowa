@@ -3,6 +3,8 @@ import json
 import base64
 from datetime import datetime
 import re
+import sys
+import threading
 import numpy as np
 from contextlib import contextmanager
 import pyodbc
@@ -77,16 +79,32 @@ class Database:
             parts.update(UID=cfg['username'], PWD=self.password)
         stage='master' if master else 'database'
         write_sql_diagnostic(cfg,stage,status='started')
+        com_initialized=False
+        if sys.platform=='win32':
+            try:
+                import comtypes
+                comtypes.CoInitialize()
+                com_initialized=True
+            except Exception:
+                pass
         try:
-            connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
-                                        timeout=5, autocommit=autocommit)
-        except Exception as exc:
-            path=write_sql_diagnostic(cfg,stage,exc)
-            reason=sql_failure_reason(exc)
-            raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
-        connection.timeout = 10
-        write_sql_diagnostic(cfg,stage,status='connected')
-        return connection
+            try:
+                connection = pyodbc.connect(';'.join(k + '=' + escape_odbc(v) for k, v in parts.items()),
+                                            timeout=5, autocommit=autocommit)
+            except Exception as exc:
+                path=write_sql_diagnostic(cfg,stage,exc)
+                reason=sql_failure_reason(exc)
+                raise RuntimeError(f'Nie można połączyć z SQL. Przyczyna: {reason}. Szczegóły sterownika: {exc} [log: {path}]') from exc
+            connection.timeout = 10
+            write_sql_diagnostic(cfg,stage,status='connected')
+            return connection
+        finally:
+            if com_initialized:
+                try:
+                    import comtypes
+                    comtypes.CoUninitialize()
+                except Exception:
+                    pass
 
     @contextmanager
     def transaction(self):

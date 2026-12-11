@@ -9,18 +9,21 @@ import numpy as np
 from .rules import score_percent
 from .camera_modes import configure_capture
 
+DIRECTSHOW_LOCK=threading.RLock()
+
 
 def detect_devices():
     if sys.platform=='win32':
-        import comtypes
-        from pygrabber.dshow_graph import FilterGraph
-        comtypes.CoInitialize()
-        try:
-            graph=FilterGraph()
-            names=graph.get_input_devices()
-            del graph
-        finally:
-            comtypes.CoUninitialize()
+        with DIRECTSHOW_LOCK:
+            import comtypes
+            from pygrabber.dshow_graph import FilterGraph
+            comtypes.CoInitialize()
+            try:
+                graph=FilterGraph()
+                names=graph.get_input_devices()
+                del graph
+            finally:
+                comtypes.CoUninitialize()
         return [dict(index=i,name=name,identifier=f'{name}::{names[:i].count(name)}') for i,name in enumerate(names)]
     devices=[]
     for i in range(6):
@@ -92,10 +95,14 @@ class Camera:
                         self._stop.wait(1.0)
                         continue
                     index=current['index']
-                cap=cv2.VideoCapture(index,backend)
-                if not cap.isOpened():
-                    raise RuntimeError('Camera could not be opened')
-                self._apply(cap, self.device.get('capture', {}))
+                # DirectShow drivers are not reliably re-entrant. Serialize
+                # open/configure operations so SQL reconnects and camera
+                # recovery cannot corrupt the COM heap.
+                with DIRECTSHOW_LOCK:
+                    cap=cv2.VideoCapture(index,backend)
+                    if not cap.isOpened():
+                        raise RuntimeError('Camera could not be opened')
+                    self._apply(cap, self.device.get('capture', {}))
                 fps_start=time.monotonic()
                 fps_frames=0
                 while cap.isOpened() and not self._stop.is_set():
@@ -103,7 +110,8 @@ class Camera:
                         settings=self._pending_settings
                         self._pending_settings=None
                     if settings is not None:
-                        self._apply(cap, settings)
+                        with DIRECTSHOW_LOCK:
+                            self._apply(cap, settings)
                         fps_start=time.monotonic()
                         fps_frames=0
                     ok,frame=cap.read()
@@ -136,7 +144,8 @@ class Camera:
                     self.error=type(exc).__name__
             finally:
                 if cap is not None:
-                    cap.release()
+                    with DIRECTSHOW_LOCK:
+                        cap.release()
             self._stop.wait(1.0)
         if com_initialized:
             try:

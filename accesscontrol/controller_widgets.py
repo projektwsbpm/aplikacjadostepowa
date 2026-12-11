@@ -9,6 +9,11 @@ class StatusRing(W.QPushButton):
         self.setFixedSize(300,300)
         self.setCursor(C.Qt.PointingHandCursor)
         self.setAccessibleName('Rozpocznij odczyt twarzy')
+        self.compact=False
+
+    def set_compact(self, compact):
+        self.compact=bool(compact)
+        self.update()
 
     def set_status(self,text,color):
         self.setText(text)
@@ -30,7 +35,7 @@ class StatusRing(W.QPushButton):
         face=G.QRadialGradient(C.QPointF(125,110),160)
         face.setColorAt(0,G.QColor('#202832'));face.setColorAt(1,G.QColor('#090c10'))
         p.setBrush(face);p.setPen(C.Qt.NoPen);p.drawEllipse(center,118,118)
-        p.setPen(self.color);font=p.font();font.setPixelSize(23);font.setBold(True);p.setFont(font)
+        p.setPen(self.color);font=p.font();font.setPixelSize(15 if self.compact else 23);font.setBold(True);p.setFont(font)
         p.drawText(C.QRectF(58,70,184,160),C.Qt.AlignCenter|C.Qt.TextWordWrap,self.text())
         if self.hasFocus() and self.isEnabled():
             p.setBrush(C.Qt.NoBrush);p.setPen(G.QPen(self.color,1,C.Qt.DotLine));p.drawEllipse(center,138,138)

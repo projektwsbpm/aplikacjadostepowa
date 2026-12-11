@@ -1,3 +1,7 @@
+## 1.4.52
+
+- INT-07: keep an authenticated intercom connection alive indefinitely while the call is quiet; only pairing has a timeout, and an active call ends explicitly or when the socket closes.
+
 ## 1.4.51
 
 - Use a more permissive YuNet threshold during face enrollment, while continuing to assess and save template quality from the original camera frame.

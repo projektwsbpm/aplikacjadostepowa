@@ -117,6 +117,7 @@ class MainWindow(W.QMainWindow):
         self.resize(1150,840)
         self.demo_active=False
         self.service_console_active=False
+        self.service_instruction=False
         self.service_pin_prompt=False
         self.service_errors=[]
         self.service_error_index=0
@@ -197,6 +198,12 @@ class MainWindow(W.QMainWindow):
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
         self.availability_view=AvailabilityView(self)
         self.availability_index=self.tabs.addTab(self.availability_view,'Harmonogram pracy manipulatora')
+        # Diagnostics is deliberately the last tab; it is the service
+        # operator's final destination and must not be hidden between the
+        # configuration and role-specific views.
+        self.diagnostics_index=self.tabs.indexOf(self.diagnostics)
+        self.tabs.removeTab(self.diagnostics_index)
+        self.diagnostics_index=self.tabs.addTab(self.diagnostics,'4 · Diagnostyka')
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)
@@ -229,7 +236,7 @@ class MainWindow(W.QMainWindow):
         self.reset_timer.timeout.connect(self.reset_controller)
         self.log(f'Uruchomiono Face Access Control {__version__}. Powiadomienia są symulowane.','technical')
         self.apply_permissions()
-        self.tabs.setCurrentIndex(3)
+        self.tabs.setCurrentIndex(self.diagnostics_index)
         if '--demo' in sys.argv:
             C.QTimer.singleShot(0,self.start_demo)
         elif self.booting:
@@ -471,7 +478,7 @@ class MainWindow(W.QMainWindow):
         pin_layout.addWidget(self.pin_input)
         keys=W.QGridLayout()
         for i,label in enumerate(['1','2','3','4','5','6','7','8','9','⌫','0','OK']):
-            handler=self.submit_pin if label=='OK' else (self.pin_input.backspace if label=='⌫' else lambda checked=False,t=label:self.pin_input.insert(t))
+            handler=lambda checked=False,t=label:self.keypad_press(t)
             key_button=button(label,handler)
             key_button.setMinimumHeight(36)
             key_button.setFocusPolicy(C.Qt.NoFocus)
@@ -818,7 +825,7 @@ class MainWindow(W.QMainWindow):
         self.accounts.setEnabled(not self.busy and not pending and not self.service_pin_prompt and not self.service_console_active)
         self.refresh_button.setEnabled(bool(self.db) and not self.busy)
         self.scan_button.setEnabled(bool(self.db) and not self.booting and not self.service_pin_prompt and not self.service_console_active)  # Count presses even while a scan/PIN is pending.
-        self.pin_panel.setEnabled(not self.busy and (self.service_pin_prompt or not self.service_mode))
+        self.pin_panel.setEnabled(not self.busy and (self.service_pin_prompt or self.service_console_active or not self.service_mode))
         self.cancel_button.setEnabled(bool(self.service_pin_prompt or self.service_console_active or (self.service and (pending or self.service.active_attempt or (self.service_mode and self.busy)))))
         self.management.setEnabled(not self.busy)
         service_mode=self.service_mode
@@ -827,7 +834,9 @@ class MainWindow(W.QMainWindow):
         management=not restricted and bool(self.permissions&management_codes)
         configuration=not restricted and (bootstrap or 'settings.manage' in self.permissions)
         diagnostics=self.booting or bootstrap or (not self.security_mode and bool(self.permissions&{'diagnostics.view','service.mode'}))
-        for index,visible in ((1,management),(2,configuration),(3,diagnostics),
+        for index,visible in ((self.tabs.indexOf(self.management),management),
+                              (self.tabs.indexOf(self.configuration),configuration),
+                              (self.diagnostics_index,diagnostics),
                               (self.security_index,'security.alerts' in self.permissions and not service_mode and not self.administrator_mode),
                               (self.availability_index,not restricted and 'settings.manage' in self.permissions)):
             self.tabs.setTabVisible(index,visible)
@@ -882,12 +891,12 @@ class MainWindow(W.QMainWindow):
         self.camera_failure.setEnabled(two_cameras)
         if offline:
             for control in self.actions: control.setEnabled(False)
-        if self.booting: self.tabs.setCurrentIndex(3)
+        if self.booting: self.tabs.setCurrentIndex(self.diagnostics_index)
         self.log_history_button.setEnabled(bool(self.db) and bool(self.permissions&{'diagnostics.view','service.mode'}) and not self.busy and not self.booting)
         self.terminal.setVisible(not service_mode and (self.booting or bootstrap or 'diagnostics.view' in self.permissions))
         self.service_terminal.setVisible(service_mode)
         self.service_banner.setVisible(service_mode or self.service_console_active)
-        self.controller_hint.setText('2 / 8 — akcja naprawcza · 4 / 6 — błędy · 0 — wyjście' if self.service_console_active else 'Podaj PIN serwisowy' if self.service_pin_prompt else 'Kliknij manipulator, aby sprawdzić diagnostykę.' if service_mode else 'Symulowany kontroler ścienny')
+        self.controller_hint.setText('ENTER — pokaż pierwszy błąd · 4 / 6 — poprzedni/następny · 2 — wyłącz moduł · 8 — napraw · 0 — wyjście' if self.service_console_active else 'Podaj PIN serwisowy' if self.service_pin_prompt else 'Kliknij manipulator, aby sprawdzić diagnostykę.' if service_mode else 'Symulowany kontroler ścienny')
         self.connection_label.setVisible(not self.security_mode)
         self.battery_label.setVisible(not self.security_mode)
         self.mode_label.setVisible(not self.security_mode)
@@ -905,14 +914,31 @@ class MainWindow(W.QMainWindow):
         if index==getattr(self,'availability_index',-1):
             C.QTimer.singleShot(0,self.availability_view.refresh)
 
+    def keypad_press(self,key):
+        """Handle the shared on-screen keypad for PIN and service navigation."""
+        if self.service_console_active:
+            if key=='OK':
+                self.enter_service_diagnostics()
+            elif key in ('2','4','6','8','0'):
+                self.navigate_service({'2':-2,'4':-1,'6':1,'8':2,'0':0}[key])
+            return
+        if key=='OK':
+            self.submit_pin()
+        elif key=='⌫':
+            self.pin_input.backspace()
+        else:
+            self.pin_input.insert(key)
+
     def eventFilter(self,obj,event):
         if not hasattr(self,'space_timer') or self.tabs.currentIndex()!=0 or W.QApplication.activeModalWidget() or not isinstance(obj,W.QWidget) or not (obj is self or self.isAncestorOf(obj)):
             return super().eventFilter(obj,event)
         kind=event.type()
         if kind not in (C.QEvent.KeyPress,C.QEvent.KeyRelease):return super().eventFilter(obj,event)
         key=event.key()
-        if self.service_console_active and key in (C.Qt.Key_2,C.Qt.Key_4,C.Qt.Key_6,C.Qt.Key_8,C.Qt.Key_0):
-            if kind==C.QEvent.KeyPress and not event.isAutoRepeat():self.navigate_service({C.Qt.Key_2:-2,C.Qt.Key_4:-1,C.Qt.Key_6:1,C.Qt.Key_8:2,C.Qt.Key_0:0}[key])
+        if self.service_console_active and key in (C.Qt.Key_2,C.Qt.Key_4,C.Qt.Key_6,C.Qt.Key_8,C.Qt.Key_0,C.Qt.Key_Return,C.Qt.Key_Enter):
+            if kind==C.QEvent.KeyPress and not event.isAutoRepeat():
+                if key in (C.Qt.Key_Return,C.Qt.Key_Enter): self.enter_service_diagnostics()
+                else: self.navigate_service({C.Qt.Key_2:-2,C.Qt.Key_4:-1,C.Qt.Key_6:1,C.Qt.Key_8:2,C.Qt.Key_0:0}[key])
             return True
         if key!=C.Qt.Key_Space:return super().eventFilter(obj,event)
         if event.isAutoRepeat():return True
@@ -1005,20 +1031,45 @@ class MainWindow(W.QMainWindow):
             if result!='accepted':
                 self.display('PIN serwisowy zablokowany' if result in ('locked','already_locked') else 'Niepoprawny PIN serwisowy','#f87171')
                 return
-            self.service_pin_prompt=False;self.service_console_active=True;self.pin_panel.hide();self.service_navigation.show();self.service_error_index=0;self.navigate_service(None)
+            self.service_pin_prompt=False
+            self.service_console_active=True
+            self.service_instruction=True
+            self.service_error_index=0
+            self.pin_input.clear()
+            self.pin_input.setReadOnly(True)
+            self.pin_panel.show()
+            self.service_navigation.hide()
+            self.display('TRYB SERWISOWY\n4 — poprzedni błąd\n6 — następny błąd\n2 — wyłącz moduł\n8 — próba naprawy\nENTER — pokaż pierwszy błąd\n0 — wyjście','#facc15')
+            self.apply_permissions()
         self.run(work,done)
 
     def navigate_service(self,step):
         if not self.service_console_active:return
         if step==0:self.exit_service_console();return
-        if step in (-2,2):
-            self.repair_service(step==2)
+        if step==-2:
+            self.disable_service_module()
+            return
+        if step==2:
+            self.repair_service(True)
             return
         status,color,errors=self.service_health();self.service_errors=errors
         if errors:
             self.service_error_index=(self.service_error_index+(step or 0))%len(errors)
             self.display(f'{self.service_error_index+1}/{len(errors)} · '+errors[self.service_error_index],color)
         else:self.display(status,color)
+        self.apply_permissions()
+
+    def enter_service_diagnostics(self):
+        if not self.service_console_active or not self.service_instruction:return
+        self.service_instruction=False
+        self.pin_input.clear()
+        status,color,errors=self.service_health()
+        self.service_errors=errors
+        self.service_error_index=0
+        if errors:
+            self.display(f'1/{len(errors)} · '+errors[0],color)
+        else:
+            self.display(status,color)
         self.apply_permissions()
 
     def repair_service(self,next_action):
@@ -1045,10 +1096,27 @@ class MainWindow(W.QMainWindow):
             self.display('Naprawa nieudana\n'+str(exc),'#f87171')
         self.apply_permissions()
 
+    def disable_service_module(self):
+        """Disable only a failing optional module when it is safe to do so."""
+        status,color,errors=self.service_health()
+        current=errors[self.service_error_index] if errors and self.service_error_index<len(errors) else ''
+        try:
+            if 'kamera' in current.lower() and self.service:
+                self.service.stop_cameras()
+                message='Wyłączono moduł kamer zgłaszający błąd.'
+            else:
+                message='Tego modułu nie można bezpiecznie wyłączyć w trakcie pracy.'
+            self.service_audit('service_module_disabled')
+            self.display(message,'#facc15')
+        except Exception as exc:
+            self.service_audit('service_module_disable_failed')
+            self.display('Nie udało się wyłączyć modułu\n'+str(exc),'#f87171')
+        self.apply_permissions()
+
     def exit_service_console(self):
         active=self.service_console_active
         cancelled=self.service_pin_prompt and not active
-        self.service_console_active=False;self.service_pin_prompt=False;self.pin_input.clear();self.pin_panel.hide();self.service_navigation.hide()
+        self.service_console_active=False;self.service_instruction=False;self.service_pin_prompt=False;self.pin_input.clear();self.pin_input.setReadOnly(False);self.pin_panel.hide();self.service_navigation.hide()
         if active:self.service_audit('service_console_exited')
         elif cancelled:self.service_audit('service_pin_cancelled')
         self.reset_controller();self.apply_permissions()

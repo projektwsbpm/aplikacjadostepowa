@@ -169,6 +169,8 @@ LABELS.update({
     'service_pin_cancelled':'Anulowano wpisywanie PIN-u serwisowego',
     'service_repair_succeeded':'Wykonano akcję naprawczą trybu serwisowego',
     'service_repair_failed':'Akcja naprawcza trybu serwisowego nie powiodła się',
+    'service_module_disabled':'Wyłączono moduł zgłaszający błąd',
+    'service_module_disable_failed':'Nie udało się wyłączyć modułu zgłaszającego błąd',
     'service_options_changed':'Zmieniono konfigurację trybu serwisowego i ochrony',
     'service_pin_locked':'PIN serwisowy nadal zablokowany',
     'service_console_disabled':'Próba uruchomienia wyłączonego trybu serwisowego — alert ochrony',

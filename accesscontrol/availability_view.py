@@ -63,14 +63,23 @@ class AvailabilityView(W.QWidget):
             combo=self.holiday_table.cellWidget(r,2);item['mode']=combo.currentData() if combo else item.get('mode','workday')
             if self.holiday_table.item(r,3):item['start']=self.holiday_table.item(r,3).text();item['end']=self.holiday_table.item(r,4).text()
     def save(self):
+        self.window.log('Harmonogram: rozpoczęto zapis.','technical')
         try:p=self.policy();targets=self.selected()
-        except Exception as exc:return warning(self,'Dostępność',str(exc))
+        except Exception as exc:
+            self.window.log(f'Harmonogram: zapis odrzucony — {exc}','error')
+            return warning(self,'Dostępność',str(exc))
         self._commit(targets,p)
-    def remove(self):self._commit(self.selected(),None)
+    def remove(self):
+        self.window.log('Harmonogram: rozpoczęto usuwanie reguły.','technical')
+        self._commit(self.selected(),None)
     def _commit(self,targets,p):
         w=self.window
-        if not targets:return warning(self,'Dostępność','Zaznacz co najmniej jeden manipulator.')
+        if not targets:
+            w.log('Harmonogram: brak wybranego manipulatora — nic nie zapisano.','error')
+            return warning(self,'Dostępność','Zaznacz co najmniej jeden manipulator.')
         if not w.db or w.busy or not self._writable():
+            reason='brak aktywnego połączenia SQL' if not w.db or not getattr(w.db,'online',True) else 'aplikacja jest zajęta'
+            w.log(f'Harmonogram: zapis niemożliwy — {reason}.','error')
             return warning(self,'Dostępność','Harmonogram można zapisać tylko przy aktywnym połączeniu SQL albo w trybie DEMO.')
         def work():
             w.db.save_availability(w.operator,targets,p)
@@ -94,4 +103,6 @@ class AvailabilityView(W.QWidget):
                 warning(self,'Dostępność',message)
                 return
             w.log('Zapisano harmonogram manipulatora do SQL i odświeżono kopię lokalną.','success')
+            self.summary.setStyleSheet('color:#4ade80;font-weight:700;')
+            self.summary.setText('Harmonogram zapisany — SQL potwierdził zapis i odświeżenie danych.')
         w.run(work,done)

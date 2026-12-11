@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 import socket
+import re
 from pathlib import Path
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from .checkbox_style import apply_checkbox_style
@@ -169,20 +170,23 @@ class MainWindow(W.QMainWindow):
         central=W.QWidget()
         root=W.QVBoxLayout(central)
         top=W.QHBoxLayout()
-        top.addWidget(W.QLabel('Operator (wybór demonstracyjny):'))
+        self.operator_label=W.QLabel('Operator (wewnętrzny):')
+        self.operator_label.hide()
+        top.addWidget(self.operator_label)
         self.accounts=ComboBox()
         self.accounts.setMinimumWidth(300)
+        self.accounts.hide()
         self.accounts.currentIndexChanged.connect(self.switch_operator)
         top.addWidget(self.accounts)
         top.addWidget(W.QLabel('Tryb urządzenia:'))
         self.device_mode=choices([
             ('Wyłączone','off'),
+            ('Recepcja — stanowisko','reception'),
             ('Recepcja — manipulator','controller'),
-            ('Recepcja — stacja','reception'),
+            ('Ochrona — stanowisko','security_station'),
             ('Ochrona — manipulator','security_controller'),
-            ('Ochrona — stacja','security_station'),
         ],self.config.get('device_role',self.config.get('intercom_mode','off')))
-        self.device_mode.currentIndexChanged.connect(self.sync_device_mode)
+        self.device_mode.currentIndexChanged.connect(lambda index:self.sync_device_mode(index,source='top'))
         top.addWidget(self.device_mode)
         self.connection_label=W.QLabel('Brak połączenia z bazą')
         top.addWidget(self.connection_label)
@@ -209,15 +213,16 @@ class MainWindow(W.QMainWindow):
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
         self.availability_view=AvailabilityView(self)
         self.availability_index=self.tabs.addTab(self.availability_view,'4 · Harmonogram pracy manipulatora')
-        # Keep the bootstrap tab order stable for the setup screen. Once a
-        # real/demo backend is active, diagnostics is moved to the end so the
-        # schedule remains immediately before it.
+        # Stable order: controller, management, configuration, schedule,
+        # diagnostics. Role-specific views remain after these five tabs.
         self.diagnostics_index=self.tabs.indexOf(self.diagnostics)
         self.tabs.removeTab(self.diagnostics_index)
-        # During bootstrap the original four-tab setup is kept for backwards
-        # compatibility; after a backend is active it is renumbered to 5
-        # when diagnostics is moved behind the schedule tab.
-        self.diagnostics_index=self.tabs.insertTab(3,self.diagnostics,'4 · Diagnostyka')
+        self.availability_index=self.tabs.indexOf(self.availability_view)
+        self.tabs.removeTab(self.availability_index)
+        self.availability_index=self.tabs.insertTab(3,self.availability_view,'4 · Harmonogram pracy manipulatora')
+        self.diagnostics_index=self.tabs.insertTab(4,self.diagnostics,'5 · Diagnostyka')
+        self.security_index=self.tabs.indexOf(self.security_view)
+        self.reception_index=self.tabs.indexOf(self.reception_view)
         self.reception_lan=ReceptionLAN(self)
         W.QApplication.instance().aboutToQuit.connect(self.reception_lan.stop)
         self.reception_timer=C.QTimer(self)
@@ -264,26 +269,72 @@ class MainWindow(W.QMainWindow):
     def show_sql_stage(self,message):
         self.log(message,'technical')
 
-    def sync_device_mode(self,index):
-        if not hasattr(self,'lan_mode'):
+    def sync_device_mode(self,index,source='top'):
+        """Keep the visible device selector and LAN transport selector equal.
+
+        Previously the lower selector called this method with its own index,
+        but the method read the *top* selector anyway.  Selecting a reception
+        station therefore silently reverted to ``off`` and the reception
+        screen appeared to do nothing.  The source argument makes the two
+        controls authoritative in the direction in which the user changed
+        them, while the re-entry guard prevents signal recursion.
+        """
+        if not hasattr(self,'lan_mode') or getattr(self,'_syncing_device_mode',False):
             return
-        value=self.device_mode.currentData()
-        if value in ('security_controller','security_station'):
-            value_for_lan='off'
-        else:
-            value_for_lan=value
-        with C.QSignalBlocker(self.lan_mode):
-            self.lan_mode.setCurrentIndex(self.lan_mode.findData(value_for_lan))
-        if hasattr(self,'config'):
-            self.config['device_role']=self.device_mode.currentData()
+        self._syncing_device_mode=True
+        try:
+            if source=='lan':
+                value=self.lan_mode.currentData()
+                top_value=value
+            else:
+                value=self.device_mode.currentData()
+                top_value=value
+            value_for_lan=value if value in ('off','controller','reception') else 'off'
+            with C.QSignalBlocker(self.lan_mode):
+                self.lan_mode.setCurrentIndex(self.lan_mode.findData(value_for_lan))
+            with C.QSignalBlocker(self.device_mode):
+                self.device_mode.setCurrentIndex(self.device_mode.findData(top_value))
+            if hasattr(self,'config'):
+                self.config['device_role']=top_value
+                self.config['intercom_mode']=value_for_lan
+            # Choosing a real station is an action, not merely a label
+            # change.  Start it after the combo signal returns so the normal
+            # validation (token, SQL heartbeat/IP) is used exactly once.
+            if (source in ('top','lan') and value_for_lan!='off' and
+                    getattr(self,'db',None) is not None and not getattr(self,'demo_active',False) and
+                    'settings.manage' in getattr(self,'permissions',set()) and not getattr(self,'busy',False)):
+                C.QTimer.singleShot(0,self.start_reception_lan)
+        finally:
+            self._syncing_device_mode=False
+        if getattr(self,'demo_active',False):
+            # DEMO has no LAN transport.  The selector still represents the
+            # actual demonstrator station and must switch to the matching
+            # built-in role instead of opening a dead configuration window.
+            role_name={'controller':'Reception','reception':'Reception',
+                       'security_controller':'Security','security_station':'Security'}.get(top_value)
+            if top_value=='off':
+                role_name='Administrator'
+            account=next((item for item in self.operator_list if item.get('role_name')==role_name),None)
+            if account and self.accounts.currentData()!=account['id']:
+                self.accounts.setCurrentIndex(self.accounts.findData(account['id']))
+            self.mode_label.setText('DEMO — '+({'controller':'RECEPCJA · MANIPULATOR',
+                                                'reception':'RECEPCJA · STACJA',
+                                                'security_controller':'OCHRONA · MANIPULATOR',
+                                                'security_station':'OCHRONA · STACJA'}.get(top_value,'KONTROLER')))
+            self.apply_permissions()
 
     def move_diagnostics_last(self):
         index=self.tabs.indexOf(self.diagnostics)
-        if index<0 or index==self.tabs.count()-1:
+        target=4
+        if index<0:
             self.diagnostics_index=index
             return
-        self.tabs.removeTab(index)
-        self.diagnostics_index=self.tabs.addTab(self.diagnostics,'5 · Diagnostyka')
+        if index != target:
+            self.tabs.removeTab(index)
+            self.diagnostics_index=self.tabs.insertTab(min(target,self.tabs.count()),self.diagnostics,'5 · Diagnostyka')
+        else:
+            self.diagnostics_index=index
+            self.tabs.setTabText(index,'5 · Diagnostyka')
         self.security_index=self.tabs.indexOf(self.security_view)
         self.reception_index=self.tabs.indexOf(self.reception_view)
         self.availability_index=self.tabs.indexOf(self.availability_view)
@@ -467,7 +518,9 @@ class MainWindow(W.QMainWindow):
             message=error_text(error)
             if self.password.text():
                 message=message.replace(self.password.text(),'[redacted]')
-            sql_failure='Nie można połączyć z SQL.' in message
+            lowered=message.lower()
+            sql_failure=('sql' in lowered or 'połącz' in lowered or 'firewall' in lowered
+                         or 'odmowa dostępu' in lowered or 'connection' in lowered)
             self.log(message,'error',service_event='sql_connection_failed' if sql_failure else None)
             if self.booting:
                 self.boot_checks_done=True
@@ -496,9 +549,20 @@ class MainWindow(W.QMainWindow):
             follow=scroll.value()>=scroll.maximum()-4
             cursor=terminal.textCursor()
             cursor.movePosition(G.QTextCursor.End)
-            fmt=G.QTextCharFormat()
-            fmt.setForeground(G.QColor(colors.get(kind,colors['technical'])))
-            cursor.insertText(time.strftime('%H:%M:%S')+'  '+message+'\n',fmt)
+            fmt=G.QTextCharFormat();fmt.setForeground(G.QColor(colors.get(kind,colors['technical'])))
+            cursor.insertText(time.strftime('%H:%M:%S')+'  ',fmt)
+            # Keep the event readable while marking each diagnostic value by
+            # its own state instead of painting the whole row one colour.
+            parts=[]; pos=0
+            pattern=re.compile(r'(Problem z kadrem:\s*(?:tak|nie)|Wykryto obrys:\s*(?:tak|nie)|Obrys potwierdzony[^;\n]*:\s*(?:tak|nie)|Zaakceptowana|Odmowa|odrzucona|Podejrzenie|Błąd|Nie wykryto|brak obrazu|offline|online|\bOK\b)',re.I)
+            value_colors={'tak':'#f87171','nie':'#4ade80','zaakceptowana':'#4ade80','odmowa':'#f87171','odrzucona':'#f87171','podejrzenie':'#f87171','błąd':'#f87171','nie wykryto':'#4ade80','brak obrazu':'#f87171','offline':'#f87171','online':'#4ade80','ok':'#4ade80'}
+            for match in pattern.finditer(message):
+                if match.start()>pos: cursor.insertText(message[pos:match.start()],fmt)
+                part=match.group(0); p=G.QTextCharFormat(); key=part.lower().split(':')[-1].strip()
+                if key in ('tak','nie') and ':' in part: key=part.lower().rsplit(':',1)[-1].strip()
+                p.setForeground(G.QColor(value_colors.get(key,colors.get(kind,colors['technical']))))
+                cursor.insertText(part,p);pos=match.end()
+            cursor.insertText(message[pos:]+'\n',fmt)
             if follow:
                 scroll.setValue(scroll.maximum())
 
@@ -722,13 +786,16 @@ class MainWindow(W.QMainWindow):
         self.lan_mode=choices([('Wyłączone (lokalne demo)','off'),
                                ('Recepcja — manipulator (komputer przy wejściu)','controller'),
                                ('Recepcja — stacja (komputer recepcji)','reception')],self.config.get('intercom_mode','off'))
-        self.lan_mode.currentIndexChanged.connect(lambda _: self.sync_device_mode(self.lan_mode.currentIndex()))
+        self.lan_mode.currentIndexChanged.connect(lambda _: self.sync_device_mode(self.lan_mode.currentIndex(),source='lan'))
         self.lan_host=W.QLineEdit(self.config.get('intercom_host',''))
         self.lan_host.setPlaceholderText('Automatyczne wykrywanie — pozostaw puste')
         self.lan_port=SpinBox();self.lan_port.setRange(1024,65535)
         self.lan_port.setValue(int(self.config.get('intercom_port',47861)))
         self.lan_token=W.QLineEdit(self.config.get('intercom_token',uuid.uuid4().hex))
-        for title,field in [('Stanowisko',self.lan_mode),('IP (opcjonalnie)',self.lan_host),
+        # The device mode is selected once at the top of the window; keeping a
+        # second visible selector here caused the two controls to disagree.
+        self.lan_mode.hide()
+        for title,field in [('IP (opcjonalnie)',self.lan_host),
                             ('Port TCP i UDP',self.lan_port),('Wspólny kod parowania',self.lan_token)]:
             lan_form.addRow(title,field)
         self.echo_guard=W.QCheckBox('Proste tłumienie echa (rozmowa naprzemienna)')
@@ -905,7 +972,8 @@ class MainWindow(W.QMainWindow):
         reception_only=('reception.control' in self.permissions
                         and not self.administrator_mode
                         and not self.security_mode
-                        and not service_mode)
+                        and not service_mode
+                        and self.config.get('device_role',self.config.get('intercom_mode')) in ('reception','reception_station'))
         security_only=self.security_mode and not service_mode
         if reception_only:
             for index in range(self.tabs.count()):
@@ -931,8 +999,9 @@ class MainWindow(W.QMainWindow):
         self.config_group.setEnabled(allowed and not self.demo_active)
         self.demo_button.setEnabled(allowed and bootstrap and not self.booting and not self.demo_active)
         self.service_config_group.setEnabled(allowed and not bootstrap)
-        schedule_backend=bool(self.db and (not hasattr(self.db,'online') or self.db.online))
-        self.availability_view.setEnabled(allowed and not bootstrap and schedule_backend)
+        # Leave the schedule controls clickable while SQL is offline so the
+        # user receives a truthful reason in the log instead of a dead button.
+        self.availability_view.setEnabled(allowed and not bootstrap)
         self.doorbell_button.setVisible(bool(self.config.get('doorbell_visible',True)) and not self.service_console_active and not self.service_pin_prompt)
         self.camera_group.setEnabled(allowed)
         self.doorbell_group.setEnabled(allowed)
@@ -1220,7 +1289,11 @@ class MainWindow(W.QMainWindow):
             warning(self,'Dźwięk dzwonka',str(exc))
 
     def start_reception_lan(self):
-        if self.demo_active:return  # No RAM-demo data are transmitted to real terminals.
+        if self.demo_active:
+            # DEMO is intentionally local/RAM-only, but the station selector
+            # still has to change the demonstrator view.
+            self.sync_device_mode(self.device_mode.currentIndex(),source='top')
+            return
         if 'settings.manage' not in self.permissions and self.db is not None:
             return
         selected_mode=self.device_mode.currentData()
@@ -1266,7 +1339,8 @@ class MainWindow(W.QMainWindow):
         self.reception_lan.pump()
         self.reception_view.set_reception_mode(self.reception_lan.mode=='reception')
         state=self.reception_lan.state()
-        visible='reception.control' in self.permissions and not self.administrator_mode and not self.security_mode
+        visible=('reception.control' in self.permissions and not self.administrator_mode and not self.security_mode
+                 and self.config.get('device_role',self.config.get('intercom_mode')) in ('reception','reception_station'))
         self.tabs.setTabVisible(self.reception_index,visible)
         self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
@@ -1430,7 +1504,7 @@ class MainWindow(W.QMainWindow):
                 self.seen_events.add(identity)
                 notified=f"; powiadomiono: {label(event['recipient_type'])} ({label(event['notification_status'])})" if event.get('recipient_type') else ''
                 person='' if self.service_mode else f" · osoba={event.get('subject_user_id')}"
-                text=f"{display_timestamp(event['created_at'])} · {label(event['event_type'])}{person} · {details_text(event['details_json'])}{notified}"
+                text=f"{label(event['event_type'])}{person} · {details_text(event['details_json'])}{notified}"
                 kind='success' if event['event_type']=='access_granted' else ('success' if event['event_type']=='antispoof_checked' and 'Zaakceptowana' in details_text(event['details_json']) else ('success' if event['event_type']=='presentation_checked' and 'Problem z kadrem: nie' in details_text(event['details_json']) else ('error' if event['severity'] in ('warning','error') or event['event_type']=='access_denied' else 'technical')))
                 self.log(text,kind,service_event=event['event_type'] if self.service_mode else None)
             if role_changed:

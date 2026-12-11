@@ -166,6 +166,7 @@ class AccessService:
             pad_uncertain=False
             smile_challenge=False
             smile_seen=False
+            uncertain_samples=0
             verified=False
             while time.monotonic()<deadline and not self.cancel.is_set():
                 snapshots=self.snapshots(settings)
@@ -188,7 +189,14 @@ class AccessService:
                             obs['antispoof']=self.antispoof.evaluate(frame,obs['box'],settings.get('antispoof_threshold',0.8))
                             pad_rejected |= obs['antispoof']['state']=='spoof'
                             pad_uncertain |= obs['antispoof']['state'] not in ('live','spoof')
-                            if obs['antispoof']['state'] not in ('live','spoof') and progress and not smile_challenge:
+                            if (obs['antispoof']['state'] not in ('live','spoof')
+                                    and not inspection.get('quality_issue')
+                                    and not inspection.get('border_detected')):
+                                uncertain_samples += 1
+                            if (obs['antispoof']['state'] not in ('live','spoof')
+                                    and uncertain_samples >= 3 and progress and not smile_challenge
+                                    and not inspection.get('quality_issue')
+                                    and not inspection.get('border_detected')):
                                 smile_challenge=True
                                 deadline=max(deadline,time.monotonic()+3.0)
                                 if progress: progress(('smile_challenge',{'camera':snapshot['device'].get('name','')},()))
@@ -222,7 +230,7 @@ class AccessService:
                         gate.samples.pop(cid,None)
                         presentation.samples.pop(cid,None)
                 faces=[o for o in observations if o['result']=='face']
-                quality_block=any(o['result'] in ('face_too_close','face_blurred') for o in observations)
+                quality_block=any(o['result'] in ('face_too_close','face_blurred','camera_partially_blocked','face_partially_blocked') for o in observations)
                 verified=bool(faces) and not quality_block and all(o['pad_verified'] for o in faces) and (not pad_uncertain or smile_seen)
                 pad_finished=pad_stop_at is not None and time.monotonic()>=pad_stop_at
                 if pad_finished or border_rejected or any(o['result']=='multiple_faces' for o in observations) or (verified and not pad_rejected and (not pad_uncertain or smile_seen)):
@@ -247,6 +255,10 @@ class AccessService:
                     decision=Decision('retry','face_too_close')
                 elif any(o['result']=='face_blurred' for o in observations):
                     decision=Decision('retry','face_blurred')
+                elif any(o['result']=='camera_partially_blocked' for o in observations):
+                    decision=Decision('retry','camera_partially_blocked')
+                elif any(o['result']=='face_partially_blocked' for o in observations):
+                    decision=Decision('retry','face_partially_blocked')
                 elif pad_uncertain and not smile_seen:
                     decision=Decision('retry','smile_required' if smile_challenge else 'antispoof_uncertain')
                 else:

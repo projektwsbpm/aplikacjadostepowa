@@ -35,6 +35,8 @@ LABELS = {
     'presentation_border_suspected':'Podejrzenie prezentacji zdjęcia lub ekranu — prostokątny obrys wokół twarzy i niepotwierdzona żywa twarz',
     'face_too_close':'Twarz zbyt blisko lub częściowo poza kadrem — odsuń się od kamery',
     'face_blurred':'Obraz twarzy nieostry — sprawdź ostrość i spróbuj ponownie',
+    'camera_partially_blocked':'Kamera jest częściowo zasłonięta — odsłoń obiektyw i spróbuj ponownie',
+    'face_partially_blocked':'Twarz jest częściowo zasłonięta — odsłoń twarz i spróbuj ponownie',
     'quality_issue':'Problem z kadrem', 'border_detected':'Wykryto obrys',
     'border_confirmed':'Obrys potwierdzony w kolejnych klatkach (sygnał pomocniczy)',
     'border_samples':'Kolejne klatki z obrysem',

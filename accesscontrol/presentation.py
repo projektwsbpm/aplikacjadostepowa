@@ -16,14 +16,39 @@ def inspect_frame(frame, box):
     clipped = x <= 1 or y <= 1 or x+w >= width-1 or y+h >= height-1
     crop = frame[max(0,int(y)):min(height,int(y+h)), max(0,int(x)):min(width,int(x+w))]
     sharpness = 0.0
+    face_blocked = False
     if crop.size:
         grey = cv2.cvtColor(cv2.resize(crop, (128,128)), cv2.COLOR_BGR2GRAY)
         sharpness = float(cv2.Laplacian(grey, cv2.CV_64F).var())
-    issue = 'face_too_close' if close or clipped else ('face_blurred' if sharpness < 20.0 else None)
+        left, right = grey[:, :64], grey[:, 64:]
+        top, bottom = grey[:64, :], grey[64:, :]
+        for first, second in ((left,right),(top,bottom)):
+            m1,m2=float(first.mean()),float(second.mean())
+            s1,s2=float(first.std()),float(second.std())
+            if (((m1 < 15 or m1 > 245 or s1 < 3) and s2 > 8 and abs(m1-m2) > 35)
+                    or ((m2 < 15 or m2 > 245 or s2 < 3) and s1 > 8 and abs(m1-m2) > 35)):
+                face_blocked=True
     # Work on the whole image, not the recognition model's face crop.
     scale = min(1.0, 640.0 / max(width, height))
     image = cv2.resize(frame, None, fx=scale, fy=scale) if scale < 1 else frame
     grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    # Check both a black obstruction and a blown-out/white obstruction.  A
+    # partially covered laptop camera often leaves a visible face plus a
+    # bright halo, so looking only for an entirely black frame is insufficient.
+    obstruction = (((grey < 8) | (grey > 250)).astype(np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(obstruction, 8)
+    image_area = float(image.shape[0] * image.shape[1])
+    blocked = any(
+        (lambda bx,by,bw,bh,area:
+            (bx <= 1 or by <= 1 or bx+bw >= image.shape[1]-1 or by+bh >= image.shape[0]-1)
+            and area / image_area >= 0.18
+            and (bw >= image.shape[1]*.35 or bh >= image.shape[0]*.35)
+        )(*map(int, component)) for component in stats[1:]
+    )
+    issue = ('face_partially_blocked' if face_blocked else
+             'camera_partially_blocked' if blocked else
+             'face_too_close' if close or clipped else
+             'face_blurred' if sharpness < 20.0 else None)
     edges = cv2.Canny(cv2.GaussianBlur(grey, (5,5), 0), 50, 150)
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     face = np.array([(x,y),(x+w,y),(x+w,y+h),(x,y+h)], np.float32)*scale

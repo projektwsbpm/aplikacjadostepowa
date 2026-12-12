@@ -2,16 +2,30 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+find_speex() {
+  local library
+  library="$(dpkg-query -L libspeexdsp1 2>/dev/null | awk '/\/libspeexdsp\.so\.1$/ { print }')" || true
+  if [[ ! -f "$library" ]]; then
+    library="$(LC_ALL=C ldconfig -p | awk '$1 == "libspeexdsp.so.1" && !found { print $NF; found = 1 }')" || true
+  fi
+  [[ -f "$library" ]] && printf '%s\n' "$library"
+}
+
+if ! SPEEX_LIBRARY="$(find_speex)"; then
+  if [[ "${GITHUB_ACTIONS:-}" == "true" && "${RUNNER_OS:-}" == "Linux" ]]; then
+    sudo apt-get update -qq
+    sudo apt-get install -y libspeexdsp1
+  fi
+  if ! SPEEX_LIBRARY="$(find_speex)"; then
+    echo 'Cannot locate libspeexdsp.so.1. Install the libspeexdsp1 package.' >&2
+    exit 1
+  fi
+fi
+
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 "$PYTHON_BIN" -m pip install -r requirements.txt pyinstaller==6.12.0
 "$PYTHON_BIN" download_models.py
 rm -rf dist build
-
-SPEEX_LIBRARY="$(ldconfig -p | awk '$1 == "libspeexdsp.so.1" && !found { print $NF; found = 1 }')"
-if [[ ! -f "$SPEEX_LIBRARY" ]]; then
-  echo 'Missing libspeexdsp1' >&2
-  exit 1
-fi
 
 DATA_ARGS=(--add-data "sql:sql" --add-data "assets:assets" --add-data "sounds:sounds")
 "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onefile --windowed \

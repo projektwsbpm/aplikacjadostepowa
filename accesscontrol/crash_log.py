@@ -14,7 +14,7 @@ def install():
     if _trace is not None: return
     APP_DIR.mkdir(parents=True, exist_ok=True)
     _trace=(APP_DIR/'crash.log').open('a', encoding='utf-8', buffering=1)
-    _trace.write('\nSTART '+datetime.now().isoformat(timespec='seconds')+'\n')
+    _trace.write('\nSTART '+datetime.now().isoformat(sep=' ',timespec='seconds')+'\n')
     faulthandler.enable(_trace, all_threads=True)
     original=sys.excepthook
     def exception_hook(kind, value, tb):

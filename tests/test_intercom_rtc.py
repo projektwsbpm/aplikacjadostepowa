@@ -14,6 +14,7 @@ def test_opus_flows_in_both_directions(monkeypatch):
 
     sources = iter((440, 780))
     devices = []
+    ready = set()
 
     class VirtualAudio:
         def __init__(self, _sounddevice, _echo):
@@ -38,7 +39,10 @@ def test_opus_flows_in_both_directions(monkeypatch):
             self.task.cancel()
 
     def send(destination, kind, sdp):
-        destination.messages.put_nowait(dict(type=kind, sdp=sdp))
+        if kind == 'rtc_audio_ready':
+            ready.add(destination)
+        else:
+            destination.messages.put_nowait(dict(type=kind, sdp=sdp))
 
     async def verify():
         # Both endpoints bind real ephemeral UDP sockets. Avoid depending on the
@@ -59,6 +63,7 @@ def test_opus_flows_in_both_directions(monkeypatch):
                             session.result()
                             raise AssertionError('The call ended before audio arrived')
                     await asyncio.sleep(.05)
+            assert ready == {controller, station}
             for device, expected in zip(devices, (780, 440)):
                 samples = np.concatenate(list(device.playback)[-5:])
                 spectrum = np.fft.rfft(samples * np.hanning(len(samples)))

@@ -340,15 +340,17 @@ def test_reception_expiry_zone_change_and_pending_attempt_block_release(tmp_path
     assert not db.reception_state()['enabled']
 
 
-def test_reception_security_call_is_logged_for_security(tmp_path):
+def test_reception_security_call_ends_intercom_and_alerts_security(tmp_path):
     sql=SQL();sql.data['controller_zones'][0]['zone_id']=1
     sql.data['permissions'].append(dict(operator_id=1,code='reception.control'))
     card=VirtualSD(tmp_path,'test',key=Fernet.generate_key())
     db=ResilientDatabase(sql,{'controller_id':DEFAULT_CONTROLLER},card=card)
     db.health();db.set_flags({'simulate_db_failure':True});db.ring_reception()
     call_id=db.reception_state()['call']['id']
+    db.reception_action(1,call_id,'intercom')
+    assert db.reception_state()['call']['intercom']
     db.reception_action(1,call_id,'security')
-    assert db.reception_state()['call']['id']==call_id
+    assert db.reception_state()['call'] is None
     alerts=[e for e in card.records() if e.get('kind')=='reception_security_called']
     assert len(alerts)==1
     assert alerts[0]['recipients']==['security']

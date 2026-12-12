@@ -260,14 +260,15 @@ class ReceptionView(W.QWidget):
     def toggle_intercom(self):
         self.action.emit('end' if self._intercom_active else 'intercom')
 
-    def set_call(self,call,can_act):
+    def set_call(self,call,can_act,*,audio_ready=False):
         self._intercom_active=bool(call and call.get('intercom'))
         self.preview.setVisible(bool(call))
         self.intercom.setEnabled(bool(call and can_act))
         self.open_door.setEnabled(bool(call and can_act))
         self.security.setEnabled(bool(call and can_act))
         self.intercom.setText('Zakończ rozmowę' if self._intercom_active else 'Interkom')
-        self.status.setText('Interkom — rozmowa aktywna' if call and call['intercom'] else
+        audio_status = 'Interkom — rozmowa aktywna' if audio_ready else 'Łączenie głosu…'
+        self.status.setText(audio_status if self._intercom_active else
                             'Dzwonek: osoba oczekuje przy wejściu do Recepcji' if call else
                             'Oczekiwanie na dzwonek — strefa 1 — Recepcja')
         if not call:

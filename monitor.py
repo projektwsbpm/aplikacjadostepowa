@@ -10,6 +10,7 @@ from accesscontrol.checkbox_style import apply_checkbox_style
 from accesscontrol import __version__
 from accesscontrol.config import APP_DIR, load_config, load_password, store_password
 from accesscontrol.database import Database
+from accesscontrol.polish import display_timestamp, TIMESTAMP_FORMAT
 
 
 class MonitorBus(C.QObject):
@@ -44,7 +45,7 @@ class MonitorWindow(W.QWidget):
         self.logger=getLogger('controller-monitor');self.logger.setLevel(INFO)
         if not self.logger.handlers:
             handler=RotatingFileHandler(APP_DIR/'controller-monitor.log',maxBytes=2000000,backupCount=3,encoding='utf-8')
-            handler.setFormatter(Formatter('%(asctime)s %(message)s'));self.logger.addHandler(handler)
+            handler.setFormatter(Formatter('%(asctime)s %(message)s', datefmt=TIMESTAMP_FORMAT));self.logger.addHandler(handler)
         self.db=None;self.busy=False;self.last_error=None
         self.bus=MonitorBus();self.bus.done.connect(self.completed)
         self.timer=C.QTimer(self);self.timer.timeout.connect(self.check);self.timer.start(60000)
@@ -89,7 +90,7 @@ class MonitorWindow(W.QWidget):
         self.table.setColumnCount(5);self.table.setHorizontalHeaderLabels(['Manipulator','IP','Ostatni sygnał (UTC)','Stan','Symulacja >24 h'])
         self.table.setRowCount(len(rows))
         for index,row in enumerate(rows):
-            values=[row['name'],str(row.get('ip_address') or 'brak'),str(row['last_seen_at']),'OFFLINE >24 h' if row['offline'] else 'Online / kontakt w ostatnich 24 h','Tak' if row['simulated_offline'] else 'Nie']
+            values=[row['name'],str(row.get('ip_address') or 'brak'),display_timestamp(row['last_seen_at']),'OFFLINE >24 h' if row['offline'] else 'Online / kontakt w ostatnich 24 h','Tak' if row['simulated_offline'] else 'Nie']
             for col,value in enumerate(values): self.table.setItem(index,col,W.QTableWidgetItem(value))
             if row.get('transition'):
                 self.write(row['name']+(': brak kontaktu ponad 24 h' if row['offline'] else ': przywrócono kontakt')+' — powiadomiono klienta i serwis (symulacja).')

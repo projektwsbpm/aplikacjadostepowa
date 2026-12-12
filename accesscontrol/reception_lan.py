@@ -31,6 +31,9 @@ class ReceptionLAN(C.QObject):
         self.remote_bell=RemoteBell()
         self.audio=None
         self.audio_id=None
+        self.local_audio_ready=False
+        self.peer_audio_ready=False
+        self.controller_notice = ('', 0)
         self.audio_event.connect(self.on_audio_event)
         self.incoming.connect(self.receive)
 
@@ -56,6 +59,7 @@ class ReceptionLAN(C.QObject):
         self.bell_session=uuid.uuid4().hex
         self.peer_bell_session=None
         self.epoch=''
+        self.controller_notice = ('', 0)
         self.close_audio()
         if self.link: self.link.close()
         self.link=None
@@ -93,9 +97,32 @@ class ReceptionLAN(C.QObject):
         if not self.link.send(BELL,pack_bell(session,source.read_bytes())):
             raise ValueError('Zdalny dzwonek: połączenie jest zajęte lub niedostępne.')
 
+    def show_controller_notice(self, message):
+        if self.mode == 'controller':
+            seconds = self.window.settings['message_display_seconds']
+            self.controller_notice = (message, time.monotonic() + seconds)
+
+    def controller_status(self):
+        if self.mode != 'controller':
+            return ''
+        state = self.state()
+        call = state['call']
+        if call and call.get('intercom') and self.audio_id == call['id']:
+            return 'Połączono z recepcją' if self.audio_ready(call['id']) else 'Łączenie z recepcją…'
+        message, expires = self.controller_notice
+        if time.monotonic() < expires:
+            return message
+        if call and not call.get('intercom'):
+            return 'Oczekiwanie na recepcję…'
+        return ''
+
+    def audio_ready(self, call_id):
+        return self.audio_id == call_id and self.local_audio_ready and self.peer_audio_ready
+
     def close_audio(self):
         audio, self.audio = self.audio, None
         self.audio_id = None
+        self.local_audio_ready = self.peer_audio_ready = False
         if audio:
             audio.stop()
 
@@ -121,13 +148,21 @@ class ReceptionLAN(C.QObject):
                 return
             # Publish the authorized state before sending the offer on the same TCP link.
             self.command(dict(type='state', **self.state()))
+        if kind == 'rtc_audio_ready':
+            self.local_audio_ready = True
         if kind != 'failed' and self.command(dict(type=kind, call_id=self.audio_id, sdp=value)):
             return
         error = value if kind=='failed' else 'Nie udało się przesłać sygnalizacji WebRTC.'
         self.audio_failed = self.audio_id
         self.command(dict(type='audio_failed', call_id=self.audio_id, error=error))
         self.stop_call_audio()
+        self.show_controller_notice('Błąd połączenia głosowego')
         self.window.log('Interkom: '+error,'error')
+
+    def reception_permission_lost(self):
+        if self.audio is not None:
+            self.show_controller_notice('Recepcja niedostępna')
+        self.stop_call_audio()
 
     def stop_call_audio(self):
         db=self.window.db
@@ -150,6 +185,8 @@ class ReceptionLAN(C.QObject):
             self.last_subscribe=0
             self.audio_failed=None
         elif kind=='disconnected':
+            if self.audio is not None:
+                self.show_controller_notice('Utracono połączenie z recepcją')
             self.remote_bell.stop()
             self.peer_bell_session=None
             self.bell_session=uuid.uuid4().hex
@@ -180,7 +217,10 @@ class ReceptionLAN(C.QObject):
     def handle_command(self,message):
         w=self.window
         kind=message.get('type')
-        if kind in ('rtc_offer','rtc_answer'):
+        if kind == 'rtc_audio_ready':
+            if self.audio is not None and self.audio_id == message.get('call_id'):
+                self.peer_audio_ready = True
+        elif kind in ('rtc_offer','rtc_answer'):
             call = self.state().get('call')
             if not call or not call.get('intercom') or call['id'] != message.get('call_id'):
                 return
@@ -201,7 +241,7 @@ class ReceptionLAN(C.QObject):
             if not isinstance(op,int) or not isinstance(db,ResilientDatabase):
                 self.peer_operator=None
                 self.peer_bell_session=None
-                self.stop_call_audio()
+                self.reception_permission_lost()
                 return
             epoch=self.epoch
             def work():
@@ -213,7 +253,7 @@ class ReceptionLAN(C.QObject):
                 self.peer_operator=op if allowed else None
                 token=message.get('bell_session')
                 self.peer_bell_session=token if is_reception and isinstance(token,str) else None
-                if not allowed:self.stop_call_audio()
+                if not allowed:self.reception_permission_lost()
             w.run(work,done,exclusive=False)
         elif kind=='action' and self.mode=='controller':
             if message.get('operator')!=self.peer_operator or self.peer_operator is None or w.busy:
@@ -235,6 +275,8 @@ class ReceptionLAN(C.QObject):
                 if self.epoch!=epoch:return
                 self.command(dict(type='result',**result))
                 if result.get('action')=='open':
+                    self.close_audio()
+                    self.controller_notice = ('', 0)
                     w.display('Drzwi otwarte\nprzez recepcję (symulacja)','#4ade80')
                     w.reset_timer.start(int(w.settings['message_display_seconds']*1000))
                 elif result.get('action')=='intercom':
@@ -242,7 +284,12 @@ class ReceptionLAN(C.QObject):
                     # the regular 200 ms pump must not make audio feel delayed.
                     state=w.db.reception_state()
                     self.command(dict(type='state',**state))
-                elif result.get('action')=='end':
+                    call = state.get('call')
+                    if call and call.get('intercom') and self.audio_id != call['id']:
+                        self.start_audio(call['id'])
+                elif result.get('action') in ('end','security'):
+                    self.close_audio()
+                    self.show_controller_notice('Rozmowa zakończona')
                     self.command(dict(type='state',enabled=True,call=None))
                 self.last_push=0
             w.run(work,done)
@@ -254,12 +301,15 @@ class ReceptionLAN(C.QObject):
                 self.close_audio()
                 w.log('Recepcja: '+message['error'],'error')
                 w.reception_view.status.setText(message['error'])
-            elif message.get('action')=='security':
-                w.log('Wezwano ochronę — powiadomienie symulowane.','info')
+            elif message.get('action') in ('end','security'):
+                self.remote = dict(self.remote, call=None)
+                self.close_audio()
+                if message['action']=='security':
+                    w.log('Wezwano ochronę i zakończono rozmowę — powiadomienie symulowane.','info')
+                else:
+                    w.log('Zakończono rozmowę z wejściem. Drzwi pozostały zamknięte.','info')
             elif message.get('action')=='open':
                 w.log('Otwarto drzwi do Recepcji — symulacja.','success')
-            elif message.get('action')=='end':
-                w.log('Zakończono rozmowę z wejściem. Drzwi pozostały zamknięte.','info')
             elif message.get('action')=='intercom':
                 call=self.remote.get('call')
                 if call:
@@ -270,6 +320,7 @@ class ReceptionLAN(C.QObject):
             if call and call['id'] == message.get('call_id'):
                 self.audio_failed = call['id']
                 self.stop_call_audio()
+                self.show_controller_notice('Błąd połączenia głosowego')
                 w.log('Interkom: '+str(message.get('error','Błąd audio')),'error')
 
     def action(self,action):
@@ -295,6 +346,8 @@ class ReceptionLAN(C.QObject):
             self.awaiting=0
             w.log('Recepcja: brak potwierdzenia czynności z manipulatora.','error')
         if not self.link or not self.link.connected:
+            if self.audio is not None:
+                self.show_controller_notice('Utracono połączenie z recepcją')
             self.close_audio()
             return
         if self.mode=='reception' and now-self.last_subscribe>2:
@@ -318,6 +371,8 @@ class ReceptionLAN(C.QObject):
                     if ok:self.link.send(VIDEO,jpeg.tobytes())
         talking=permitted and call and call.get('intercom')
         if not talking:
+            if self.audio is not None and not state['enabled']:
+                self.show_controller_notice('Recepcja niedostępna')
             self.close_audio()
             self.audio_failed=None
         elif self.mode=='controller' and self.audio_id!=call['id'] and self.audio_failed!=call['id']:

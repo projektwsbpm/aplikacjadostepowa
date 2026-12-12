@@ -1,6 +1,6 @@
 """Role-specific event scopes and presentation on the demonstration station."""
 
-from datetime import datetime, timezone
+from .polish import display_timestamp as local_stamp
 
 SERVICE_EVENTS = (
     'camera_online', 'camera_unavailable', 'camera_unverified', 'camera_obscured',
@@ -31,13 +31,3 @@ def access_result(attempt):
     if decision == 'denied':
         return 'denied'
     return 'incomplete'
-
-
-def local_stamp(value):
-    if not value:
-        return ''
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone().strftime('%Y-%m-%d %H:%M:%S')

@@ -12,7 +12,7 @@ from .config import APP_DIR, effective_settings, local_ipv4
 from .power import power_event_details, POWER_EVENTS
 from .pin_guard import PinGuard, PinGuardStore
 from .demo_roles import SECURITY_ALERTS
-from .polish import label
+from .polish import display_timestamp, label
 from .sd_card import VirtualSD, CardError, CardFull
 from .rules import verify_pin, Decision
 from .availability import available
@@ -41,7 +41,7 @@ def synchronized_record_line(record):
         camera_name=record.get('details',{}).get('camera')
         if camera_name:
             fields.append(str(camera_name))
-    original_time=datetime.fromisoformat(stamp).astimezone().strftime('%Y-%m-%d %H:%M:%S')
+    original_time=display_timestamp(stamp)
     return ' · '.join([original_time,*fields])
 
 
@@ -497,7 +497,7 @@ class ResilientDatabase:
             self.record_event(kind,{'operator_id':operator,'call_id':call_id,'zone_id':1,
                                    'simulation':action!='intercom','intercom_active':talking},
                               ('security',) if action in ('open','security') else ())
-            if action in ('open','end'):
+            if action in ('open','end','security'):
                 self.reception_call=None
             elif action=='intercom':
                 self.reception_call['intercom']=talking

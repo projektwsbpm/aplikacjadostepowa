@@ -95,3 +95,19 @@ def test_power_queue_retries_and_notifies_only_after_save(monkeypatch):
     assert [w[0] for w in writes]==['emergency_power','primary_power_restored']
     assert sum('powiadomiono' in text for text in messages)==2
     assert not state.power_events
+
+
+def test_power_event_displays_local_whole_seconds():
+    import json
+    from datetime import datetime, timezone
+    from accesscontrol.polish import details_text
+
+    expected = datetime(2026, 12, 12, 8, 19, 16, tzinfo=timezone.utc).astimezone()
+    expected = expected.strftime('%Y-%m-%d %H:%M:%S')
+    for stored in ('2026-12-12T08:19:16.125251+00:00', '2026-12-12T08:19:16.125251Z',
+                   '2026-12-12 08:19:16.125251', '2026-12-12T09:19:16.125251+01:00'):
+        details = json.dumps({'observed_at': stored, 'ip_address': '192.168.1.10'})
+        rendered = details_text(details)
+        assert f'Czas wykrycia: {expected}' in rendered
+        assert 'UTC' not in rendered and '125251' not in rendered
+        assert '192.168.1.10' in rendered

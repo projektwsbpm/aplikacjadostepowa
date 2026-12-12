@@ -11,7 +11,7 @@ def _initialize_worker(channel, config, password, operator, create_database):
     with (APP_DIR/'sql-initialization.log').open('a', encoding='utf-8', buffering=1) as trace:
         faulthandler.enable(trace, all_threads=True)
         def progress(message):
-            trace.write(f'{datetime.now().isoformat(timespec="seconds")} {message}\n')
+            trace.write(f'{datetime.now().isoformat(sep=" ",timespec="seconds")} {message}\n')
             trace.flush()
             channel.send(('progress', message))
         try:

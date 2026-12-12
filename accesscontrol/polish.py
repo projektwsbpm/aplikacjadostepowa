@@ -1,5 +1,6 @@
 """Polish presentation labels; persisted identifiers remain language-independent."""
 import json
+import re
 from datetime import datetime, timezone
 
 SETTING_LABELS = {
@@ -78,7 +79,7 @@ LABELS = {
     'pin_locked':'Weryfikacja PIN-u czasowo zablokowana',
     'pin_guard_unavailable':'Niedostępny bezpieczny licznik prób PIN',
     'block_seconds':'Czas blokady (s)',
-    'observed_at':'Czas wykrycia (UTC)',
+    'observed_at':'Czas wykrycia',
     'login':'Login','display_name':'Nazwa operatora','role_name':'Rola','name':'Nazwa roli','role_type':'Typ roli',
     'antispoof_checked':'Weryfikacja antyspoofingowa',
     'spoof_suspected':'Podejrzenie zdjęcia lub ekranu — odmowa wejścia',
@@ -187,19 +188,32 @@ def label(value):
     return LABELS.get(str(value),str(value))
 
 
+TIMESTAMP_FORMAT = '%Y-%m-%d %H:%M:%S'
+ISO_DATETIME = re.compile(r'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?')
+
+
 def display_timestamp(value):
-    """Render event timestamps to whole local seconds, never microseconds."""
-    if isinstance(value,str):
-        try: value=datetime.fromisoformat(value.replace('Z','+00:00'))
-        except ValueError: return value.split('.')[0]
-    if isinstance(value,datetime):
-        if value.tzinfo is None: value=value.replace(tzinfo=timezone.utc)
-        return value.astimezone().strftime('%Y-%m-%d %H:%M:%S')
-    return str(value).split('.')[0]
+    """Render a persisted UTC or offset-aware timestamp in local whole seconds."""
+    if value is None:
+        return ''
+    if isinstance(value, str) and ISO_DATETIME.fullmatch(value):
+        try:
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        except ValueError:
+            return value
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone().strftime(TIMESTAMP_FORMAT)
+    return str(value)
 
 
 def details_text(value):
+    if isinstance(value, datetime):
+        return display_timestamp(value)
     if isinstance(value,str):
+        if ISO_DATETIME.fullmatch(value):
+            return display_timestamp(value)
         try:
             value=json.loads(value)
         except (ValueError,TypeError):

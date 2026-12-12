@@ -25,7 +25,7 @@ class DuplexAudio:
         self.stream = None
         try:
             self.stream = sounddevice.Stream(samplerate=SAMPLE_RATE, blocksize=BLOCK_SIZE,
-                                             channels=1, dtype='int16', callback=self.callback)
+                                             channels=1, dtype='int16', latency='low', callback=self.callback)
             self.stream.start()
         except Exception:
             self.close()
@@ -138,6 +138,7 @@ class RtcCall:
         playback_task = None
         terminal = asyncio.Event()
         connected = asyncio.Event()
+        receiving = asyncio.Event()
         failure = None
 
         class Microphone(MediaStreamTrack):
@@ -145,6 +146,10 @@ class RtcCall:
             pts = 0
 
             async def recv(self):
+                if self.pts == 0:
+                    # Drop frames recorded before the transport started.
+                    while not audio.captured.empty():
+                        audio.captured.get_nowait()
                 packet = await audio.captured.get()
                 frame = AudioFrame.from_ndarray(packet.reshape(1, -1), format='s16', layout='mono')
                 frame.sample_rate = SAMPLE_RATE
@@ -164,6 +169,9 @@ class RtcCall:
                         while len(pending) >= BLOCK_BYTES:
                             audio.playback.append(np.frombuffer(bytes(pending[:BLOCK_BYTES]), dtype=np.int16))
                             del pending[:BLOCK_BYTES]
+                            if not receiving.is_set():
+                                receiving.set()
+                                self.signal('rtc_audio_ready', '')
             except MediaStreamError:
                 failure = 'Druga strona zakończyła przesyłanie głosu.'
                 terminal.set()
@@ -210,6 +218,17 @@ class RtcCall:
 
             await asyncio.wait_for(negotiate(), timeout=12)
             await asyncio.wait_for(connected.wait(), timeout=12)
+            ready = asyncio.create_task(receiving.wait())
+            ended = asyncio.create_task(terminal.wait())
+            try:
+                done, _ = await asyncio.wait((ready, ended), timeout=5,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    raise RuntimeError('Połączono z interkomem, ale nie odebrano dźwięku.')
+            finally:
+                for task in (ready, ended):
+                    task.cancel()
+                await asyncio.gather(ready, ended, return_exceptions=True)
             await terminal.wait()
             if failure:
                 raise RuntimeError(failure)

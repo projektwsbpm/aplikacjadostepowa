@@ -35,7 +35,7 @@ def write_sql_diagnostic(config, stage, error=None, status='failure'):
     try: drivers=', '.join(pyodbc.drivers()) or '(brak wykrytych sterowników)'
     except Exception: drivers='(nie można odczytać listy sterowników)'
     lines=[
-        datetime.now().astimezone().isoformat(timespec='seconds')+' SQL connection '+status,
+        datetime.now().isoformat(sep=' ',timespec='seconds')+' SQL connection '+status,
         'stage='+str(stage),
         'server='+str(cfg.get('server','')),
         'database='+str(cfg.get('database','')),

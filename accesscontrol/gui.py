@@ -16,6 +16,7 @@ from .gui_messages import warning, style_warning
 from . import __version__
 from .config import APP_DIR, DEFAULT_DOORBELL_SOUND, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, store_password_in_vault, model_directory, camera_profile
 from .database import Database
+from .sql_server_picker import SqlServerPicker
 from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
 from .boot import boot_system
@@ -37,7 +38,7 @@ from .demo_roles import SERVICE_EVENTS
 from .role_views import SecurityView, ServicePreview, ReceptionView
 from .reception_lan import ReceptionLAN
 from .zones import ZONES, zone_title
-from .polish import label, details_text, display_timestamp, error_text, SETTING_LABELS, PERMISSION_LABELS
+from .polish import label, details_text, error_text, TIMESTAMP_FORMAT, SETTING_LABELS, PERMISSION_LABELS
 
 
 class NoWheelMixin:
@@ -176,7 +177,7 @@ class MainWindow(W.QMainWindow):
         self.logger.setLevel(logging.INFO)
         if not self.logger.handlers:
             handler=RotatingFileHandler(APP_DIR/'application.log',maxBytes=2_000_000,backupCount=3,encoding='utf-8')
-            handler.setFormatter(logging.Formatter('%(asctime)s %(message)s'))
+            handler.setFormatter(logging.Formatter('%(asctime)s %(message)s', datefmt=TIMESTAMP_FORMAT))
             self.logger.addHandler(handler)
         central=W.QWidget()
         root=W.QVBoxLayout(central)
@@ -602,6 +603,10 @@ class MainWindow(W.QMainWindow):
         self.screen.clicked.connect(self.scan)
         self.scan_button=self.screen
         layout.addWidget(self.screen,0,C.Qt.AlignHCenter)
+        self.controller_call_status=W.QLabel()
+        self.controller_call_status.setStyleSheet('font-size:19px;font-weight:bold;')
+        self.controller_call_status.hide()
+        layout.addWidget(self.controller_call_status,0,C.Qt.AlignHCenter)
         self.pin_panel=W.QWidget()
         self.pin_panel.setFixedWidth(280)
         pin_layout=W.QVBoxLayout(self.pin_panel)
@@ -704,7 +709,8 @@ class MainWindow(W.QMainWindow):
         body=W.QVBoxLayout(contents)
         self.config_group=W.QGroupBox('Połączenie z SQL Server')
         form=W.QFormLayout(self.config_group)
-        self.server=W.QLineEdit(self.config.get('server',r'.\SQLEXPRESS'))
+        self.server_picker=SqlServerPicker(self.config.get('server',r'.\SQLEXPRESS'))
+        self.server=self.server_picker.lineEdit()
         self.database=W.QLineEdit(self.config.get('database','FaceAccessControl'))
         self.username=W.QLineEdit(self.config.get('username',''))
         self.password=secret()
@@ -718,7 +724,7 @@ class MainWindow(W.QMainWindow):
         self.trust.setChecked(self.config.get('trust_certificate',False))
         self.remember=W.QCheckBox('Zapisz także w Menedżerze poświadczeń Windows')
         self.create_db=W.QCheckBox('Utwórz bazę, jeśli nie istnieje (wymaga uprawnień na serwerze)')
-        for label,widget in [('Serwer / instancja',self.server),('Baza danych',self.database),('',self.integrated),('Login SQL',self.username),('Hasło SQL',self.password),('',self.trust),('',self.remember),('',self.create_db)]:
+        for label,widget in [('Serwer / instancja',self.server_picker),('Baza danych',self.database),('',self.integrated),('Login SQL',self.username),('Hasło SQL',self.password),('',self.trust),('',self.remember),('',self.create_db)]:
             form.addRow(label,widget)
         bar=W.QHBoxLayout()
         bar.addWidget(button('Połącz / sprawdź',self.connect_db))
@@ -1357,6 +1363,10 @@ class MainWindow(W.QMainWindow):
 
     def update_reception(self):
         self.reception_lan.pump()
+        message = self.reception_lan.controller_status()
+        if self.controller_call_status.text()!=message:
+            self.controller_call_status.setText(message)
+        self.controller_call_status.setVisible(bool(message))
         for peer in self.reception_peers.values():
             peer.pump()
         links=[self.reception_lan,*self.reception_peers.values()]
@@ -1392,7 +1402,9 @@ class MainWindow(W.QMainWindow):
         self.waiting_reception_link=waiting
         self.reception_view.set_waiting_call(waiting.state()['call'] if waiting else None,
                                              can_act and waiting is not None and not waiting.awaiting)
-        self.reception_view.set_call(call,visible and not self.busy and not pending and not active.awaiting)
+        audio_ready = bool(call and active.audio_ready(call['id']))
+        self.reception_view.set_call(call,visible and not self.busy and not pending and not active.awaiting,
+                                     audio_ready=audio_ready)
         if visible and not call and not self.demo_active and self.config.get('device_role')=='reception':
             status=self.lan_status.text()
             if status:
@@ -1499,6 +1511,8 @@ class MainWindow(W.QMainWindow):
         def done(result):
             if result=='security':
                 self.log('Wezwano ochronę — '+('wysłano rozszerzony alert (symulacja).' if self.config.get('extended_security_alerts') else 'powiadomienie symulowane.'),'info')
+            if result in ('end','security'):
+                self.reception_lan.show_controller_notice('Rozmowa zakończona')
             if result=='open':
                 self.display('Drzwi otwarte\nprzez recepcję (symulacja)','#4ade80')
                 self.reset_timer.start(int(self.settings['message_display_seconds']*1000))
@@ -1513,6 +1527,8 @@ class MainWindow(W.QMainWindow):
         if isinstance(self.db,ResilientDatabase) and self.reception_lan.mode!='reception':
             db=self.db
             def done(rang):
+                if rang and self.reception_lan.epoch==epoch:
+                    self.reception_lan.controller_notice = ('', 0)
                 self.update_reception()
                 if rang and path and self.reception_lan.epoch==epoch:
                     try:self.reception_lan.forward_bell(path,session)

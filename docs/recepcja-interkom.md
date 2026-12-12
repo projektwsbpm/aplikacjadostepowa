@@ -8,7 +8,7 @@
 - Po dzwonku przez 120 sekund dostępny jest podgląd pierwszej działającej kamery. Bez wywołania nie ma transmisji obrazu.
 - **Interkom** uruchamia prawdziwe dwukierunkowe audio przez LAN; ponowne kliknięcie kończy rozmowę. Program używa domyślnego mikrofonu i wyjścia audio Windows, z głosem Opus przez WebRTC. Nie nagrywa rozmów.
 - **Otwórz drzwi** symuluje otwarcie drzwi do Recepcji, zapisuje operatora i identyfikator wywołania oraz kończy wywołanie. Wpis jest widoczny jako alert ochrony. Nie steruje fizycznym przekaźnikiem i nie zmienia wcześniejszych decyzji rozpoznawania twarzy.
-- **Wezwij ochronę** zapisuje wezwanie wraz ze strefą i operatorem; pojawia się w panelu ochrony. Powiadomienia zewnętrzne pozostają symulowane.
+- **Wezwij ochronę** zapisuje wezwanie wraz ze strefą i operatorem oraz kończy wywołanie. Wezwanie pojawia się w panelu ochrony. Powiadomienia zewnętrzne pozostają symulowane.
 - Nie można otworzyć drzwi po wygaśnięciu wywołania, zmianie strefy ani podczas trwającej próby wejścia. Komputer przy wejściu ponownie sprawdza uprawnienie recepcji.
 - Utrata połączenia zatrzymuje audio, a nieaktualny panel znika. Po ponownym połączeniu rozmowę trzeba uruchomić przyciskiem.
 

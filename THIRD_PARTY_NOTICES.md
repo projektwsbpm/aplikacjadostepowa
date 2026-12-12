@@ -2,9 +2,9 @@
 
 The application uses PySide6/Qt, OpenCV, NumPy, pyodbc, argon2-cffi, keyring, pygrabber, aiortc and sounddevice under their respective upstream licenses. Dependencies retain their distributed license metadata; no ownership of these components is claimed.
 
-The optional low-latency intercom backend uses aiortc (BSD-3-Clause) and
-sounddevice (MIT) with PortAudio.  It negotiates Opus and uses DTLS-SRTP;
-the existing Qt audio backend remains available as a fallback.
+The intercom uses aiortc (BSD-3-Clause) and sounddevice (MIT) with PortAudio.
+It negotiates Opus and uses DTLS-SRTP. Acoustic echo cancellation uses
+SpeexDSP (BSD-3-Clause). See docs/SpeexDSP-LICENSE.txt in the binary distribution.
 
 Face detection and recognition models come from the official OpenCV Zoo:
 https://github.com/opencv/opencv_zoo

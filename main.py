@@ -13,7 +13,10 @@ if __name__ == '__main__':
     try:
         from multiprocessing import freeze_support
         freeze_support()
-        if '--maintenance-smoke-test' in sys.argv:
+        if '--intercom-smoke-test' in sys.argv:
+            from accesscontrol.intercom_rtc import smoke_test
+            smoke_test()
+        elif '--maintenance-smoke-test' in sys.argv:
             from accesscontrol.maintenance import smoke_test
             smoke_test()
         elif '--sql-diagnostics-smoke-test' in sys.argv:

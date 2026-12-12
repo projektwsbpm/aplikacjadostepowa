@@ -198,6 +198,7 @@ class SecurityView(W.QWidget):
 
 class ReceptionView(W.QWidget):
     action=C.Signal(str)
+    waiting_action=C.Signal(str)
     leave_mode=C.Signal()
 
     def __init__(self):
@@ -208,7 +209,25 @@ class ReceptionView(W.QWidget):
         layout.addWidget(self.status)
         self.preview=ServicePreview('A')
         self.preview.setTitle('Kamera przy manipulatorze')
-        layout.addWidget(self.preview,1)
+        views=W.QHBoxLayout()
+        views.addWidget(self.preview,1)
+        self.waiting_panel=W.QWidget()
+        waiting_layout=W.QVBoxLayout(self.waiting_panel)
+        waiting_layout.setContentsMargins(0,0,0,0)
+        self.waiting_preview=ServicePreview('B')
+        self.waiting_preview.setTitle('Oczekujące wejście')
+        waiting_layout.addWidget(self.waiting_preview,1)
+        waiting_actions=W.QHBoxLayout()
+        self.waiting_open=W.QPushButton('Otwórz drzwi')
+        self.waiting_security=W.QPushButton('Wezwij ochronę')
+        self.waiting_open.clicked.connect(lambda:self.waiting_action.emit('open'))
+        self.waiting_security.clicked.connect(lambda:self.waiting_action.emit('security'))
+        waiting_actions.addWidget(self.waiting_open)
+        waiting_actions.addWidget(self.waiting_security)
+        waiting_layout.addLayout(waiting_actions)
+        views.addWidget(self.waiting_panel,1)
+        self.waiting_panel.hide()
+        layout.addLayout(views,1)
         row=W.QHBoxLayout()
         self.intercom=W.QPushButton('Interkom')
         self.intercom.setToolTip('Rozmowa z drugim komputerem przez sieć lokalną')
@@ -232,6 +251,11 @@ class ReceptionView(W.QWidget):
 
     def set_reception_mode(self,enabled):
         self.leave_button.setVisible(bool(enabled))
+
+    def set_waiting_call(self,call,can_act):
+        self.waiting_panel.setVisible(bool(call))
+        self.waiting_open.setEnabled(bool(call and can_act))
+        self.waiting_security.setEnabled(bool(call and can_act))
 
     def toggle_intercom(self):
         self.action.emit('end' if self._intercom_active else 'intercom')

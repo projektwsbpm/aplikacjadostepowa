@@ -4,15 +4,26 @@ Set-Location $PSScriptRoot
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 python -m pip install -r requirements.txt pyinstaller==6.12.0
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+$vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+if (-not $vcpkgRoot) { $vcpkgRoot = $env:VCPKG_ROOT }
+if (-not $vcpkgRoot) { $vcpkgRoot = Split-Path (Get-Command vcpkg.exe -ErrorAction Stop).Source }
+$vcpkg = Join-Path $vcpkgRoot 'vcpkg.exe'
+& $vcpkg install speexdsp:x64-windows --classic
+if ($LASTEXITCODE -ne 0) { throw 'SpeexDSP installation failed' }
+$speexRoot = Join-Path $vcpkgRoot 'installed/x64-windows'
+$speexDll = Get-ChildItem (Join-Path $speexRoot 'bin') -Filter '*speexdsp.dll' | Select-Object -First 1
+if (-not $speexDll) { throw 'SpeexDSP DLL missing' }
+$speexBinary = "$($speexDll.FullName):."
+$speexCopyright = Join-Path $speexRoot 'share/speexdsp/copyright'
 python download_models.py
 if ($LASTEXITCODE -ne 0) { throw 'Model download or verification failed' }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --collect-data cv2 --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessControl --add-binary $speexBinary --collect-data cv2 --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAccessMonitor --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Monitor build failed' }
 # Windows Defender and some endpoint products are less suspicious of an onedir
 # distribution than a self-extracting onefile executable.
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessControl-Directory --collect-data cv2 --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessControl-Directory --add-binary $speexBinary --collect-data cv2 --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'assets;assets' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows --hidden-import pygrabber.dshow_graph main.py
 if ($LASTEXITCODE -ne 0) { throw 'Windows onedir build failed' }
 python -m PyInstaller --noconfirm --clean --onedir --windowed --name FaceAccessMonitor-Directory --collect-all pyodbc --collect-all aiortc --collect-all sounddevice --hidden-import pyodbc --hidden-import av --add-data 'sql;sql' --add-data 'sounds;sounds' --hidden-import keyring.backends.Windows monitor.py
 if ($LASTEXITCODE -ne 0) { throw 'Windows monitor onedir build failed' }
@@ -49,12 +60,14 @@ New-Item -ItemType Directory -Force dist/sounds | Out-Null
 Copy-Item sounds/* dist/sounds/ -Force
 Copy-Item README.md,THIRD_PARTY_NOTICES.md,IMPLEMENTED_MANIFEST.md dist/ -Force
 New-Item -ItemType Directory -Force dist/docs | Out-Null
+Copy-Item $speexCopyright dist/docs/SpeexDSP-LICENSE.txt -Force
 Copy-Item docs/offline-and-monitor.md,docs/recepcja-interkom.md,docs/dodatkowe-funkcje.md,docs/Face_Access_Control_Funkcje_Planowane.docx,docs/Face_Access_Control_Instrukcja_Uzytkownika.docx dist/docs/ -Force
 Compress-Archive -Path dist/FaceAccessControl.exe,dist/FaceAccessMonitor.exe,dist/models,dist/docs,dist/sounds,dist/README.md,dist/THIRD_PARTY_NOTICES.md,dist/IMPLEMENTED_MANIFEST.md -DestinationPath dist/FaceAccessControl-Windows.zip -Force
 foreach ($bundle in @('FaceAccessControl-Directory','FaceAccessMonitor-Directory')) {
     New-Item -ItemType Directory -Force (Join-Path "dist/$bundle" 'models'),(Join-Path "dist/$bundle" 'sounds'),(Join-Path "dist/$bundle" 'docs') | Out-Null
     Copy-Item models/* (Join-Path "dist/$bundle" 'models') -Force
     Copy-Item sounds/* (Join-Path "dist/$bundle" 'sounds') -Force
+    Copy-Item $speexCopyright "dist/$bundle/docs/SpeexDSP-LICENSE.txt" -Force
     Copy-Item docs/offline-and-monitor.md,docs/recepcja-interkom.md,docs/dodatkowe-funkcje.md,docs/Face_Access_Control_Funkcje_Planowane.docx,docs/Face_Access_Control_Instrukcja_Uzytkownika.docx (Join-Path "dist/$bundle" 'docs') -Force
     Copy-Item README.md,THIRD_PARTY_NOTICES.md,IMPLEMENTED_MANIFEST.md "dist/$bundle" -Force
 }

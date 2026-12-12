@@ -15,7 +15,7 @@ W aplikacji, w **3 · Konfiguracja**, wpisz serwer i nazwę bazy, np. `FaceAcces
 
 Dla lokalnej instancji szkolnej z certyfikatem samopodpisanym dostępna jest opcja **Ufaj certyfikatowi serwera (lokalne środowisko szkolne)**. Pomija sprawdzanie certyfikatu, zachowując szyfrowanie.
 
-Logowanie SQL wymaga trybu mieszanego i skonfigurowanego loginu na serwerze. Aby połączenie było automatyczne, zapamiętaj hasło w aplikacji. Dla zdalnego SQL podaj `SERWER,PORT`; TCP/IP i dostęp przez zaporę konfiguruje administrator.
+Logowanie SQL wymaga trybu mieszanego i skonfigurowanego loginu na serwerze. Po udanym połączeniu aplikacja zapisuje hasło jawnym tekstem w `%LOCALAPPDATA%\FaceAccessControl\sql-credentials.json`. Opcjonalnie zapisuje je także w Menedżerze poświadczeń Windows. Dla zdalnego SQL podaj `SERWER,PORT`; TCP/IP i dostęp przez zaporę konfiguruje administrator.
 
 ## Sterownik ODBC
 

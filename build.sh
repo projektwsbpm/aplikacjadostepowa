@@ -7,13 +7,21 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 "$PYTHON_BIN" download_models.py
 rm -rf dist build
 
+SPEEX_LIBRARY="$(ldconfig -p | awk '$1 == "libspeexdsp.so.1" && !found { print $NF; found = 1 }')"
+if [[ ! -f "$SPEEX_LIBRARY" ]]; then
+  echo 'Missing libspeexdsp1' >&2
+  exit 1
+fi
+
 DATA_ARGS=(--add-data "sql:sql" --add-data "assets:assets" --add-data "sounds:sounds")
 "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onefile --windowed \
-  --name FaceAccessControl "${DATA_ARGS[@]}" --collect-data cv2 --collect-all aiortc --collect-all sounddevice --hidden-import av main.py
+  --name FaceAccessControl "${DATA_ARGS[@]}" --add-binary "$SPEEX_LIBRARY:." --collect-data cv2 --collect-all aiortc --collect-all sounddevice --hidden-import av main.py
 "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onefile --windowed \
   --name FaceAccessMonitor "${DATA_ARGS[@]}" --collect-all aiortc --collect-all sounddevice --hidden-import av monitor.py
 
+dist/FaceAccessControl --intercom-smoke-test
 mkdir -p dist/models dist/docs dist/sounds
+cp /usr/share/doc/libspeexdsp1/copyright dist/docs/SpeexDSP-LICENSE.txt
 cp -f models/* dist/models/
 cp -f sounds/* dist/sounds/
 cp -f README.md THIRD_PARTY_NOTICES.md IMPLEMENTED_MANIFEST.md dist/

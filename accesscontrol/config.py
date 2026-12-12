@@ -1,8 +1,9 @@
-"""Machine-local preferences and optional portable SQL credentials."""
+"""Machine-local preferences and local SQL credentials."""
 import json
 import os
 import sys
 import socket
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 APP_DIR = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "FaceAccessControl"
@@ -119,7 +120,9 @@ def load_password(config):
         return ""
     path=APP_DIR / "sql-credentials.json"
     if path.exists():
-        return json.loads(path.read_text(encoding="utf-8")).get(secret_key(config), "")
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        if secret_key(config) in entries:
+            return entries[secret_key(config)]
     import keyring
     return keyring.get_password("FaceAccessControl", secret_key(config)) or ""
 
@@ -128,8 +131,15 @@ def store_password(config, password):
     path=APP_DIR / "sql-credentials.json"
     entries=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     entries[secret_key(config)]=password
-    temp=path.with_suffix(".tmp")
-    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
-    with os.fdopen(fd,"w",encoding="utf-8") as file:
-        json.dump(entries,file)
-    temp.replace(path)
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=APP_DIR, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            json.dump(entries, file)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+def store_password_in_vault(config, password):
+    import keyring
+    keyring.set_password("FaceAccessControl", secret_key(config), password)

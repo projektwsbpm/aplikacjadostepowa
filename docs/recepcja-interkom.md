@@ -6,7 +6,7 @@
 - Tylko manipulator jawnie przypisany do strefy **1 — Recepcja** wywołuje recepcję. Brak przypisania nie uruchamia recepcji.
 - Panel jest dostępny dla roli Recepcja (Reception) i Administrator. Uprawnienie reception.control dodaje się automatycznie przy połączeniu SQL.
 - Po dzwonku przez 120 sekund dostępny jest podgląd pierwszej działającej kamery. Bez wywołania nie ma transmisji obrazu.
-- **Interkom** uruchamia prawdziwe dwukierunkowe audio przez LAN; ponowne kliknięcie kończy rozmowę. Program używa domyślnego mikrofonu i wyjścia audio Windows, dostosowując PCM do formatu urządzeń. Nie nagrywa rozmów.
+- **Interkom** uruchamia prawdziwe dwukierunkowe audio przez LAN; ponowne kliknięcie kończy rozmowę. Program używa domyślnego mikrofonu i wyjścia audio Windows, z głosem Opus przez WebRTC. Nie nagrywa rozmów.
 - **Otwórz drzwi** symuluje otwarcie drzwi do Recepcji, zapisuje operatora i identyfikator wywołania oraz kończy wywołanie. Wpis jest widoczny jako alert ochrony. Nie steruje fizycznym przekaźnikiem i nie zmienia wcześniejszych decyzji rozpoznawania twarzy.
 - **Wezwij ochronę** zapisuje wezwanie wraz ze strefą i operatorem; pojawia się w panelu ochrony. Powiadomienia zewnętrzne pozostają symulowane.
 - Nie można otworzyć drzwi po wygaśnięciu wywołania, zmianie strefy ani podczas trwającej próby wejścia. Komputer przy wejściu ponownie sprawdza uprawnienie recepcji.
@@ -21,9 +21,9 @@
 5. Na komputerze recepcji: wybierz **Komputer recepcji**, pozostaw IP puste (automatyczne wykrywanie), ustaw identyczny port i kod parowania, następnie kliknij **Zapisz i uruchom połączenie**. Adres 127.0.0.1 służy wyłącznie testowi na jednej maszynie.
 6. Na komputerze recepcji przełącz operatora na **Recepcja / Reception**. Nadal nie ma logowania hasłem do demonstracyjnego wyboru roli; kod parowania łączy urządzenia.
 7. Naciśnij dzwonek przy wejściu. Otwórz zakładkę **Recepcja • Dzwonek** na drugim komputerze. Sprawdź obraz, następnie przycisk **Interkom**, **Wezwij ochronę** i **Otwórz drzwi**.
-8. W Windows → Prywatność i zabezpieczenia → Mikrofon zezwól aplikacjom klasycznym na korzystanie z mikrofonu. W ustawieniach Dźwięku wybierz właściwe domyślne urządzenia. Najlepiej testować w słuchawkach: proste tłumienie echa można wtedy wyłączyć.
+8. W Windows → Prywatność i zabezpieczenia → Mikrofon zezwól aplikacjom klasycznym na korzystanie z mikrofonu. W ustawieniach Dźwięku wybierz właściwe domyślne urządzenia. Przy słuchawkach można wyłączyć eliminację echa.
 
-Adres, port i kod są zapamiętywane lokalnie. Po ponownym uruchomieniu aplikacji administrator uruchamia połączenie przyciskiem w konfiguracji. Przycisk **Rozłącz** zamyka połączenie i mikrofon. Ten wariant obsługuje jedną parę stanowisk, nie centralę wielu wejść.
+Adres, port i kod są zapamiętywane lokalnie. Po ponownym uruchomieniu aplikacji administrator uruchamia połączenie przyciskiem w konfiguracji. Przycisk **Rozłącz** zamyka połączenie i mikrofon. Recepcja prowadzi jedną rozmowę naraz. Drugi manipulator może czekać w kolejce.
 
 ## Sprawdzenia przed prezentacją
 
@@ -59,8 +59,8 @@ Pole IP pozostaw puste na stanowisku recepcji. Aplikacja wyszukuje manipulator w
 
 Oba komputery powinny być w tej samej sieci lokalnej, bez izolacji klientów Wi-Fi. Zapora na komputerze przy wejściu musi zezwalać na TCP i UDP na wybranym porcie w sieci prywatnej. W sieciach rozdzielonych routerem lub VLAN-em automatyczne wykrywanie rozgłoszeniowe może być niedostępne — pozostaje opcjonalne ręczne wskazanie IP.
 
-## Proste tłumienie echa (1.4.23)
+## Eliminacja echa akustycznego (1.4.61)
 
-Domyślnie włączona opcja „Proste tłumienie echa (rozmowa naprzemienna)” wycisza sygnał wysyłany z mikrofonu, gdy odtwarzany jest głos z drugiego stanowiska. Uwzględnia bufor głośnika oraz krótką przerwę po zakończeniu głosu. Cisza i bardzo cichy szum nie przedłużają wyciszenia. Przy równoczesnym rozpoczęciu mówienia recepcja szybciej odzyskuje możliwość nadawania.
+AEC jest domyślnie włączone na każdym stanowisku. SpeexDSP usuwa z mikrofonu echo na podstawie dźwięku wysłanego do głośnika. Obie strony mogą mówić równocześnie. Przy słuchawkach można odznaczyć „Eliminacja echa akustycznego (AEC)” i zapisać ustawienia LAN.
 
-Jest to proste tłumienie przez naprzemienne nadawanie, a nie pełny algorytm usuwający echo podczas jednoczesnej rozmowy. Najlepiej mówić na zmianę. Dla rozmowy w słuchawkach można odznaczyć opcję w konfiguracji LAN i zapisać/uruchomić połączenie ponownie. Ustawienie jest zapamiętywane osobno na każdym komputerze.
+WebRTC używa Opus i DTLS-SRTP. Sygnalizacja przechodzi istniejącym połączeniem TCP. Dźwięk używa dynamicznych portów UDP na obu stanowiskach. Zezwól aplikacji na ruch UDP od drugiego stanowiska w sieci prywatnej. Interkom nie wymaga połączenia z Internetem.

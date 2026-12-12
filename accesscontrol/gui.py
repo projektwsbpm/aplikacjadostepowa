@@ -14,7 +14,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from .checkbox_style import apply_checkbox_style
 from .gui_messages import warning, style_warning
 from . import __version__
-from .config import APP_DIR, DEFAULT_DOORBELL_SOUND, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, model_directory, camera_profile
+from .config import APP_DIR, DEFAULT_DOORBELL_SOUND, DEFAULT_SETTINGS, PERMISSIONS, load_config, save_config, load_password, store_password, store_password_in_vault, model_directory, camera_profile
 from .database import Database
 from .maintenance import initialize_database
 from .resilient import ResilientDatabase, EntryStorageUnavailable
@@ -144,6 +144,10 @@ class MainWindow(W.QMainWindow):
         self.intercom_target=None
         self.reception_peers={}
         self.active_reception_link=None
+        self.waiting_reception_link=None
+        self.reception_call_order=[]
+        self.reception_talking=False
+        self.reception_auto_answer=None
         self.db=None
         self.service=None
         self.permissions=set()
@@ -213,6 +217,7 @@ class MainWindow(W.QMainWindow):
         self.security_index=self.tabs.addTab(self.security_view,'Ochrona')
         self.reception_view=ReceptionView()
         self.reception_view.action.connect(self.reception_action)
+        self.reception_view.waiting_action.connect(self.reception_waiting_action)
         self.reception_view.leave_mode.connect(self.stop_reception_lan)
         self.reception_index=self.tabs.addTab(self.reception_view,'Recepcja')
         self.availability_view=AvailabilityView(self)
@@ -486,7 +491,7 @@ class MainWindow(W.QMainWindow):
         if not self.config.get('server') or not self.config.get('database'):
             return
         if not self.config.get('integrated',True) and not self.password.text():
-            self.log('Automatyczne połączenie: brak zapamiętanego hasła SQL. Podaj hasło w Konfiguracji i zaznacz „Zapamiętaj hasło”.','info')
+            self.log('Automatyczne połączenie: brak zapamiętanego hasła SQL. Podaj hasło w Konfiguracji i kliknij „Połącz / sprawdź”.','info')
             return
         self.log('Automatyczne łączenie z zapamiętaną bazą danych…','info')
         self.connection_label.setText('Łączenie z bazą…')
@@ -711,7 +716,7 @@ class MainWindow(W.QMainWindow):
         self.integrated.setChecked(self.config.get('integrated',True))
         self.trust=W.QCheckBox('Ufaj certyfikatowi serwera (lokalne środowisko szkolne)')
         self.trust.setChecked(self.config.get('trust_certificate',False))
-        self.remember=W.QCheckBox('Zapisz hasło SQL w przenośnym pliku (jawny tekst)')
+        self.remember=W.QCheckBox('Zapisz także w Menedżerze poświadczeń Windows')
         self.create_db=W.QCheckBox('Utwórz bazę, jeśli nie istnieje (wymaga uprawnień na serwerze)')
         for label,widget in [('Serwer / instancja',self.server),('Baza danych',self.database),('',self.integrated),('Login SQL',self.username),('Hasło SQL',self.password),('',self.trust),('',self.remember),('',self.create_db)]:
             form.addRow(label,widget)
@@ -809,9 +814,9 @@ class MainWindow(W.QMainWindow):
         for title,field in [('IP (opcjonalnie)',self.lan_host),
                             ('Port TCP i UDP',self.lan_port),('Wspólny kod parowania',self.lan_token)]:
             lan_form.addRow(title,field)
-        self.echo_guard=W.QCheckBox('Proste tłumienie echa (rozmowa naprzemienna)')
+        self.echo_guard=W.QCheckBox('Eliminacja echa akustycznego (AEC)')
         self.echo_guard.setChecked(bool(self.config.get('intercom_echo_guard',True)))
-        self.echo_guard.setToolTip('Wycisza mikrofon podczas głosu z drugiej strony. Przy słuchawkach można wyłączyć.')
+        self.echo_guard.setToolTip('Usuwa z mikrofonu echo odtwarzane przez głośniki. Przy słuchawkach można wyłączyć.')
         lan_form.addRow(self.echo_guard)
         lan_form.addRow(button('Zapisz i uruchom połączenie',self.start_reception_lan))
         lan_form.addRow(button('Rozłącz',self.stop_reception_lan))
@@ -1356,17 +1361,37 @@ class MainWindow(W.QMainWindow):
             peer.pump()
         links=[self.reception_lan,*self.reception_peers.values()]
         incoming=[link for link in links if link.mode=='reception' and link.state()['call']]
-        if self.active_reception_link not in incoming:
-            self.active_reception_link=next(iter(incoming),None)
-        active=self.active_reception_link or self.reception_lan
-        self.reception_view.set_reception_mode(self.reception_lan.mode=='reception')
-        state=active.state()
         visible=self.reception_panel_mode
+        if not visible:
+            incoming=[]
+            self.reception_talking=False
+            self.reception_auto_answer=None
+        self.reception_call_order=[link for link in self.reception_call_order if link in incoming]
+        self.reception_call_order.extend(link for link in incoming if link not in self.reception_call_order)
+        if self.active_reception_link not in incoming:
+            self.active_reception_link=next(iter(self.reception_call_order),None)
+            self.reception_auto_answer=self.active_reception_link if self.reception_talking else None
+            self.reception_view.preview.render(())
+        active=self.active_reception_link or self.reception_lan
+        self.reception_view.set_reception_mode(active.mode=='reception' or bool(self.reception_peers))
+        state=active.state()
         self.tabs.setTabVisible(self.reception_index,visible)
         self.tabs.setTabEnabled(self.reception_index,visible)
         call=state['call'] if visible else None
         self.tabs.setTabText(self.reception_index,'Recepcja • Dzwonek' if call else 'Recepcja')
         pending=bool(self.service and (self.service.pending or self.service.active_attempt))
+        can_act=visible and not self.busy and not pending
+        if (self.reception_auto_answer is active and call and not call.get('intercom')
+                and can_act and not active.awaiting and active.action('intercom')):
+            self.reception_auto_answer=None
+            call=active.state()['call']
+        self.reception_talking=bool(self.active_reception_link and call and call.get('intercom'))
+        waiting=next((link for link in self.reception_call_order if link is not active),None)
+        if waiting is not self.waiting_reception_link:
+            self.reception_view.waiting_preview.render(())
+        self.waiting_reception_link=waiting
+        self.reception_view.set_waiting_call(waiting.state()['call'] if waiting else None,
+                                             can_act and waiting is not None and not waiting.awaiting)
         self.reception_view.set_call(call,visible and not self.busy and not pending and not active.awaiting)
         if visible and not call and not self.demo_active and self.config.get('device_role')=='reception':
             status=self.lan_status.text()
@@ -1449,6 +1474,12 @@ class MainWindow(W.QMainWindow):
             self.reception_peers[key]=peer
             peer.start('reception',*key)
 
+    def reception_waiting_action(self,action):
+        waiting=self.waiting_reception_link
+        if (waiting and action in ('open','security') and not self.busy and self.reception_panel_mode
+                and not (self.service and (self.service.pending or self.service.active_attempt))):
+            waiting.action(action)
+
     def reception_action(self,action):
         if self.administrator_mode:return
         active=self.active_reception_link or self.reception_lan
@@ -1510,6 +1541,7 @@ class MainWindow(W.QMainWindow):
         password=self.password.text()
         op=self.operator
         create=self.create_db.isChecked()
+        remember_in_vault=self.remember.isChecked()
         self.log('SQL: żądanie inicjalizacji bazy.' if initialize else 'SQL: żądanie połączenia.','technical')
         def report(message):
             # Write synchronously before native calls; UI delivery is queued.
@@ -1540,11 +1572,16 @@ class MainWindow(W.QMainWindow):
             self.restore_cameras_pending=bool(cfg.get('cameras'))
             self.mode_label.clear()
             self.persist_config(cfg)
-            if self.remember.isChecked() and not cfg['integrated']:
+            if not cfg['integrated']:
                 try:
-                    store_password(cfg,self.password.text())
-                except Exception as exc:
-                    self.log('Nie udało się zapisać hasła: '+str(exc),'error')
+                    store_password(cfg,password)
+                except Exception:
+                    self.log('Nie udało się zapisać hasła SQL w AppData.','error')
+                if remember_in_vault:
+                    try:
+                        store_password_in_vault(cfg,password)
+                    except Exception:
+                        self.log('Nie udało się zapisać hasła SQL w Menedżerze poświadczeń.','error')
             self.connection_label.setText(f"Połączono: {cfg['database']}")
             self.log('SQL online.' if database.online else 'SQL offline — lokalna kopia na SD.','success' if database.online else 'info')
             self.refresh()
@@ -1644,7 +1681,7 @@ class MainWindow(W.QMainWindow):
             self.device_mode.setCurrentIndex(self.device_mode.findData(mode))
         self.permissions=set()
         self.reception_lan.operator_changed()
-        self.reception_lan.audio.stop()
+        self.reception_lan.close_audio()
         self.fill_table(self.operators_table,[])
         self.fill_table(self.roles_table,[])
         self.fill_table(self.people_table,[])

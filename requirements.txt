@@ -8,5 +8,5 @@ keyring==25.6.0
 pygrabber==0.2; sys_platform == 'win32'
 
 cryptography==51.0.0
-aiortc==1.10.1
+aiortc==1.17.2
 sounddevice==0.5.1

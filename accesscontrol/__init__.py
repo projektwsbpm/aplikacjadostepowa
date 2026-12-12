@@ -1,2 +1,2 @@
 """Face Access Control desktop demonstrator."""
-__version__ = "1.4.55"
+__version__ = "1.4.61"

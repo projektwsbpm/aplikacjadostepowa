@@ -9,8 +9,8 @@ PoC do wyboru po teście urządzeń audio.
 | Interkom: zakończenie rozmowy bez otwierania drzwi | zaimplementowane |
 | Interkom: automatyczne IP z heartbeat SQL + ręczny adres | zaimplementowane |
 | Interkom: szybkie rozpoczęcie rozmowy i brak timeoutu aktywnej rozmowy | zaimplementowane |
-| Interkom: Opus, filtr 50/100 Hz, tłumienie echa i audio Qt | zaimplementowane |
-| Interkom: aiortc + sounddevice, Opus/DTLS-SRTP, pełny duplex, sygnalizacja przez kanał kontrolny | opcjonalny backend PoC w `accesscontrol/intercom_rtc.py` |
+| Interkom: aiortc + sounddevice, Opus/DTLS-SRTP, pełny duplex, sygnalizacja przez kanał kontrolny | aktywne w rozmowach LAN |
+| Interkom: eliminacja echa akustycznego | SpeexDSP, włączona domyślnie |
 | Interkom: komunikaty połączenia, dzwonek, obraz i wezwanie ochrony | zaimplementowane |
 | Tryby urządzenia: wyłączone, recepcja manipulator/stacja, ochrona manipulator/stacja | zaimplementowane w konfiguracji GUI |
 | Widok recepcji tylko dla stanowiska recepcji | zaimplementowane |

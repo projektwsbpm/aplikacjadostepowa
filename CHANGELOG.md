@@ -1,3 +1,9 @@
+## 1.4.61
+
+- Zapisuj hasło SQL w AppData po udanym logowaniu. Checkbox steruje dodatkowym zapisem w Menedżerze poświadczeń.
+- Uruchamiaj dwukierunkowy interkom Opus przez WebRTC z eliminacją echa SpeexDSP.
+- Zachowaj podgląd oczekującego manipulatora i automatyczne przejście do następnego wywołania.
+
 ## 1.4.55
 
 - Audyt i konsolidacja całego backlogu: interkom, role urządzeń, tryb serwisowy, harmonogram, SQL/SD, kamery, rejestracja twarzy, antyspoofing i workflow build/release.
